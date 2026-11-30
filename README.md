@@ -2,22 +2,37 @@
 
 Blocks apps on your Android phone at the hours you choose. Free, no account, no internet permission: nothing leaves the phone.
 
+Curfew does not use Accessibility. Banking apps such as Nubank cut access while an app installed outside the Play Store has Accessibility on, so Curfew sees the open app through **Usage access** and covers blocked apps through **Display over other apps**.
+
 ## Install
 
 1. On the phone, download [curfew.apk](https://github.com/jpvanacor/curfew/releases/latest/download/curfew.apk) and open it to install (or update).
-2. Open Curfew and tap **Open Accessibility settings**. Turn on **Curfew** (under Downloaded apps or Installed apps).
-3. If the switch is greyed out or says "Restricted setting": open **App info** for Curfew, tap **⋮** at the top right, choose **Allow restricted settings**, then turn Curfew on again.
+2. Open Curfew and allow the two permissions it asks for: **Usage access** and **Display over other apps**.
+3. If a switch is greyed out or says "Restricted setting": open **App info** for Curfew, tap **⋮** at the top right, choose **Allow restricted settings**, then try again.
+4. On Xiaomi phones, in Curfew's App info: turn **Autostart** on, set **Battery saver** to **No restrictions**, and in **Other permissions** allow **Display pop-up windows while running in the background**.
 
-Curfew shows "Blocking is on" when it works.
+Curfew shows "Blocking is on" and keeps a small notification while it works.
 
 ## Use
 
-- **Add schedule**: name, the days it starts, start and end time, and what to block.
+- **Add schedule**: a name, one or more times (each with its own days, start and end), and what to block.
   - *Only the apps I choose*: blocks the apps you pick.
   - *The whole phone, except the apps I choose*: blocks every app except the ones you allow.
 - An end time before the start time ends the next day (22:00 to 07:00). The same start and end time lasts 24 hours.
 - Calls, the home screen, the keyboard, alarms and Curfew itself are never blocked.
-- When you open a blocked app, Curfew goes to the home screen and shows until when it is blocked.
+- When you open a blocked app, Curfew covers it, says until when it is blocked, and goes to the home screen.
+
+## Ready-made from Orders
+
+Built from the Orders of the Day routine (version 27, November 2026), with the goal wake times (06:45 on weekdays, 07:30 on weekends) and Wednesday at the office:
+
+| Schedule | Blocks | When |
+| --- | --- | --- |
+| Study | The whole phone, except Orders | Mon, Tue, Thu, Fri 08:45 - 10:00 · Wed 08:45 - 09:00 · Mon, Tue, Thu 20:20 - 20:50 · Sat, Sun 08:10 - 10:55 · Sat 16:00 - 17:30 |
+| Screens off | The whole phone, except Orders | Sun to Thu 22:15 - 06:45 · Fri, Sat 23:15 - 07:30 |
+| Work | Social, video and game apps found on the phone (WhatsApp, Telegram and SMS stay open) | Mon to Fri 10:00 - 11:50 and 13:00 - 19:00 |
+
+Add them in the app under "Ready-made from Orders", then tap one to change anything.
 
 ## Strict mode
 
@@ -25,14 +40,14 @@ With strict mode on, while a schedule runs you can't:
 
 - edit, turn off or delete that schedule;
 - turn strict mode off;
-- open Curfew's pages in Settings (App info, Accessibility, uninstall): Curfew closes them.
+- open Settings or the app installer (so Curfew can't be stopped, lose its permissions or be uninstalled). Calls, alarms and quick settings still work.
 
-Changing the phone's date or time does not end a block early. You can still add new schedules and edit the ones that are not running. Updates to Curfew install only when no strict block is running (the install screen shows Curfew's name, so it is closed too).
+Changing the phone's date or time does not end a block early. You can still add new schedules and edit the ones that are not running. Updates to Curfew install only when no strict block is running.
 
 ## Limits
 
+- Curfew checks the open app about twice a second while a block runs, so a blocked app can show for a moment before it is covered.
 - Notifications from blocked apps still arrive.
-- A video already in picture-in-picture may stay on screen.
 - Restarting the phone in safe mode turns off all downloaded apps, Curfew included. That is the way out in an emergency.
 
 ## Build

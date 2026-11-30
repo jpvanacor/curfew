@@ -48,10 +48,12 @@ public final class Engine {
             "com.google.android.documentsui",
     };
 
-    /** Apps that show Settings pages where Curfew could be switched off, stopped or uninstalled. */
+    /**
+     * Strict mode locks these apps while a block runs: Settings, the app installer and the phone makers'
+     * app managers, where Curfew could be stopped, lose its permissions or be uninstalled.
+     */
     public static final Set<String> GUARDED = new HashSet<>(Arrays.asList(
             "com.android.settings",
-            "com.samsung.accessibility",
             "com.google.android.packageinstaller",
             "com.android.packageinstaller",
             "com.samsung.android.packageinstaller",
@@ -59,8 +61,6 @@ public final class Engine {
             "com.miui.securitycenter",
             "com.samsung.android.lool",
             "com.samsung.android.sm",
-            "com.google.android.permissioncontroller",
-            "com.android.permissioncontroller",
             "com.coloros.safecenter",
             "com.oplus.safecenter",
             "com.huawei.systemmanager"
@@ -183,6 +183,17 @@ public final class Engine {
             end = Math.max(end, a.endsAt);
         }
         return end;
+    }
+
+    /** The running schedule that ends last, or null. */
+    public static Active latest(List<Active> active) {
+        Active best = null;
+        for (Active a : active) {
+            if (best == null || a.endsAt > best.endsAt) {
+                best = a;
+            }
+        }
+        return best;
     }
 
     public static Active find(List<Active> active, String id) {

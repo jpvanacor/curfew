@@ -2,10 +2,10 @@ package io.github.jpvanacor.curfew;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ComponentName;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -16,6 +16,8 @@ import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 /** Status, strict mode and the list of schedules. */
@@ -91,6 +93,8 @@ public class MainActivity extends Activity {
         add.setOnClickListener(v -> startActivity(new Intent(this, ScheduleActivity.class)));
         root.addView(add, Ui.fullWidth(this, 6, 0));
 
+        addPresets(root, st);
+
         root.addView(Ui.small(this, "Calls, the home screen, the keyboard and alarms are never blocked."),
                 Ui.fullWidth(this, 16, 0));
 
@@ -100,27 +104,50 @@ public class MainActivity extends Activity {
     }
 
     private void addStatus(LinearLayout root) {
-        boolean enabled = serviceEnabled();
-        boolean running = BlockerService.isRunning();
-        if (running) {
-            TextView on = Ui.body(this, "Blocking is on");
-            on.setTextColor(Ui.GREEN);
+        boolean usage = Permissions.usageAccess(this);
+        boolean overlay = Permissions.overlay(this);
+        if (usage && overlay) {
+            WatchService.start(this);
+            boolean running = WatchService.isRunning();
+            TextView on = Ui.body(this, running ? "Blocking is on" : "Blocking is starting");
+            on.setTextColor(running ? Ui.GREEN : Ui.RED);
             root.addView(on);
+            if (isXiaomi()) {
+                root.addView(Ui.small(this, "Xiaomi phones stop apps in the background. In App info, turn Autostart on, "
+                        + "set Battery saver to \"No restrictions\", and in Other permissions allow "
+                        + "\"Display pop-up windows while running in the background\"."), Ui.fullWidth(this, 4, 0));
+                addAppInfoButton(root);
+            }
             return;
         }
-        TextView off = Ui.body(this, enabled ? "Blocking is starting" : "Blocking is off");
+        TextView off = Ui.body(this, "Blocking is off");
         off.setTextColor(Ui.RED);
         root.addView(off);
-        root.addView(Ui.small(this, enabled
-                ? "If this does not change in a few seconds, turn Curfew off and on again in Accessibility."
-                : "Turn on Curfew in Accessibility settings (under Downloaded apps or Installed apps)."));
-        Button accessibility = new Button(this);
-        accessibility.setText("Open Accessibility settings");
-        accessibility.setOnClickListener(v -> open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        root.addView(accessibility, Ui.fullWidth(this, 6, 0));
-        root.addView(Ui.small(this, "If the switch is greyed out or says \"Restricted setting\": open App info, "
-                + "tap ⋮ at the top right, choose \"Allow restricted settings\", then turn Curfew on again."),
+        root.addView(Ui.small(this, "Curfew needs two permissions. It doesn't use Accessibility, so banking apps don't flag it."));
+        if (!usage) {
+            root.addView(Ui.small(this, "Usage access: lets Curfew see which app is open. Find Curfew in the list and turn it on."),
+                    Ui.fullWidth(this, 10, 0));
+            Button b = new Button(this);
+            b.setText("Allow usage access");
+            b.setOnClickListener(v -> open(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
+            root.addView(b, Ui.fullWidth(this, 4, 0));
+        }
+        if (!overlay) {
+            root.addView(Ui.small(this, "Display over other apps: lets Curfew cover a blocked app."),
+                    Ui.fullWidth(this, 10, 0));
+            Button b = new Button(this);
+            b.setText("Allow display over other apps");
+            b.setOnClickListener(v -> open(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName()))));
+            root.addView(b, Ui.fullWidth(this, 4, 0));
+        }
+        root.addView(Ui.small(this, "If a switch is greyed out or says \"Restricted setting\": open App info, "
+                + "tap ⋮ at the top right, choose \"Allow restricted settings\", then try again."),
                 Ui.fullWidth(this, 10, 0));
+        addAppInfoButton(root);
+    }
+
+    private void addAppInfoButton(LinearLayout root) {
         Button info = new Button(this);
         info.setText("Open App info");
         info.setOnClickListener(v -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -128,17 +155,22 @@ public class MainActivity extends Activity {
         root.addView(info, Ui.fullWidth(this, 6, 0));
     }
 
+    private static boolean isXiaomi() {
+        String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT);
+        return maker.contains("xiaomi") || maker.contains("redmi") || maker.contains("poco");
+    }
+
     private String strictHelp(boolean strict, boolean locked, long lockEnd) {
         if (!strict) {
             return "Off: you can edit or turn off any schedule at any time.\n"
                     + "On: while a schedule runs, you can't edit, turn off or delete it, turn strict mode off, "
-                    + "or open Curfew's pages in Settings. Changing the phone's clock won't end a block early.";
+                    + "or open Settings and the app installer. Changing the phone's clock won't end a block early.";
         }
         if (locked) {
-            return "Locked until " + Ui.when(this, lockEnd) + ". Running schedules, this switch and "
-                    + "Curfew's pages in Settings unlock when the block ends.";
+            return "Locked until " + Ui.when(this, lockEnd) + ". Running schedules, this switch, Settings and "
+                    + "the app installer unlock when the block ends.";
         }
-        return "On: each schedule locks while it runs.";
+        return "On: each schedule locks while it runs, and so do Settings and the app installer.";
     }
 
     private View card(Schedule s, Engine.Active running, boolean strictLocked) {
@@ -156,7 +188,18 @@ public class MainActivity extends Activity {
         top.addView(on);
         card.addView(top);
 
-        card.addView(Ui.small(this, timeLabel(s) + "  ·  " + ScheduleMath.daysLabel(s.days)));
+        int shown = 0;
+        for (Window w : s.windows) {
+            if (shown == 3) {
+                card.addView(Ui.small(this, "and " + (s.windows.size() - shown) + " more"));
+                break;
+            }
+            card.addView(Ui.small(this, w.label()));
+            shown++;
+        }
+        if (s.windows.isEmpty()) {
+            card.addView(Ui.small(this, "No times yet"));
+        }
         card.addView(Ui.small(this, appsLabel(s)));
         if (running != null) {
             TextView r = Ui.small(this, "Running until " + Ui.when(this, running.endsAt)
@@ -171,14 +214,6 @@ public class MainActivity extends Activity {
         return card;
     }
 
-    private static String timeLabel(Schedule s) {
-        String label = ScheduleMath.hhmm(s.start) + " - " + ScheduleMath.hhmm(s.end);
-        if (s.end == s.start) {
-            return label + " (24 h)";
-        }
-        return s.end < s.start ? label + " (next day)" : label;
-    }
-
     private static String appsLabel(Schedule s) {
         int n = s.apps.size();
         String apps = n == 1 ? "1 app" : n + " apps";
@@ -186,6 +221,79 @@ public class MainActivity extends Activity {
             return n == 0 ? "Blocks the whole phone" : "Blocks the whole phone except " + apps;
         }
         return "Blocks " + apps;
+    }
+
+    /** Ready-made schedules from the Orders of the Day routine that are not in the list yet. */
+    private void addPresets(LinearLayout root, Store st) {
+        boolean header = false;
+        for (String id : Presets.ids()) {
+            if (st.find(id) != null) {
+                continue;
+            }
+            if (!header) {
+                root.addView(Ui.section(this, "Ready-made from Orders"));
+                root.addView(Ui.small(this, "Built from your Orders of the Day routine. Add one, then tap it to change anything."),
+                        Ui.fullWidth(this, 0, 8));
+                header = true;
+            }
+            LinearLayout card = Ui.column(this, 14);
+            card.setBackground(Ui.rounded(this, Ui.CARD));
+            LinearLayout top = Ui.row(this);
+            TextView name = Ui.body(this, Presets.name(id));
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            top.addView(name, Ui.weight());
+            Button addIt = new Button(this);
+            addIt.setText("Add");
+            addIt.setOnClickListener(v -> addPreset(id));
+            top.addView(addIt);
+            card.addView(top);
+            card.addView(Ui.small(this, Presets.summary(id)));
+            for (Window w : Presets.windows(id)) {
+                card.addView(Ui.small(this, w.label()));
+            }
+            root.addView(card, Ui.fullWidth(this, 0, 10));
+        }
+    }
+
+    private void addPreset(String id) {
+        Store st = Store.get(this);
+        if (st.find(id) != null) {
+            render();
+            return;
+        }
+        Schedule s = Presets.build(this, id);
+        int rem = s.remainingMinutes(ZonedDateTime.now());
+        if (st.strict && rem >= 0) {
+            long end = ZonedDateTime.now().truncatedTo(ChronoUnit.MINUTES).plusMinutes(rem).toInstant().toEpochMilli();
+            new AlertDialog.Builder(this)
+                    .setTitle("This starts now")
+                    .setMessage("Strict mode is on, so \"" + s.name + "\" will be locked until " + Ui.when(this, end)
+                            + ". You won't be able to change or delete it before then.")
+                    .setPositiveButton("Start it", (dialog, which) -> commitPreset(s))
+                    .setNegativeButton("Go back", null)
+                    .show();
+            return;
+        }
+        commitPreset(s);
+    }
+
+    private void commitPreset(Schedule s) {
+        Store st = Store.get(this);
+        if (st.find(s.id) != null) {
+            render();
+            return;
+        }
+        st.schedules.add(s);
+        st.saveSchedules();
+        WatchService.start(this);
+        if (!s.allowMode && s.apps.isEmpty()) {
+            Ui.toast(this, s.name + " added, but no social, video or game apps were found. Tap it to choose apps.");
+        } else if (!s.allowMode) {
+            Ui.toast(this, s.name + " added with " + s.apps.size() + " apps. Tap it to check the list.");
+        } else {
+            Ui.toast(this, s.name + " added.");
+        }
+        render();
     }
 
     private void onStrictSwitch(boolean on) {
@@ -208,12 +316,13 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("Turn on strict mode?")
                 .setMessage("While a schedule runs you won't be able to edit, turn off or delete it, "
-                        + "turn strict mode off, or open Curfew's pages in Settings (App info, Accessibility, "
-                        + "uninstall). Changing the phone's clock won't end a block early.")
+                        + "turn strict mode off, or open Settings and the app installer (so Curfew can't be stopped "
+                        + "or uninstalled). Calls, alarms and quick settings still work. Changing the phone's clock "
+                        + "won't end a block early.")
                 .setPositiveButton("Turn on", (dialog, which) -> {
                     st.strict = true;
                     st.saveStrict();
-                    BlockerService.poke();
+                    WatchService.start(this);
                     render();
                 })
                 .setNegativeButton("Cancel", (dialog, which) -> render())
@@ -234,7 +343,7 @@ public class MainActivity extends Activity {
         }
         s.enabled = checked;
         st.saveSchedules();
-        BlockerService.poke();
+        WatchService.start(this);
         render();
     }
 
@@ -245,20 +354,6 @@ public class MainActivity extends Activity {
             return;
         }
         startActivity(new Intent(this, ScheduleActivity.class).putExtra(ScheduleActivity.EXTRA_ID, id));
-    }
-
-    private boolean serviceEnabled() {
-        String list = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if (list == null) {
-            return false;
-        }
-        ComponentName me = new ComponentName(this, BlockerService.class);
-        for (String item : list.split(":")) {
-            if (me.equals(ComponentName.unflattenFromString(item))) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private void open(Intent intent) {

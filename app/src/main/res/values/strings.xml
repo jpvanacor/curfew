@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Curfew</string>
-    <string name="service_label">Curfew</string>
-    <string name="service_description">Curfew checks which app is on screen so it can close the apps you blocked during your scheduled hours. In strict mode it also checks whether a Settings page shows Curfew. Nothing is saved or sent anywhere.</string>
 </resources>

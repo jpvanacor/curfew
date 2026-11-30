@@ -1,5 +1,6 @@
 package io.github.jpvanacor.curfew;
 
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -41,6 +42,15 @@ public final class ScheduleMath {
             return end - minute;
         }
         return -1;
+    }
+
+    /** Minutes left in the running time that ends last, or -1 if none of the times is running. */
+    public static int remainingMinutes(List<Window> windows, int dayIndex, int minute) {
+        int best = -1;
+        for (Window w : windows) {
+            best = Math.max(best, w.remainingMinutes(dayIndex, minute));
+        }
+        return best;
     }
 
     public static int durationMinutes(int start, int end) {

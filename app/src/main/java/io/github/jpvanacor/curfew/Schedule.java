@@ -5,20 +5,18 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-/** One blocking schedule: which days, from when to when, and which apps. */
+/** One blocking schedule: its times in the week, and which apps. */
 public final class Schedule {
     public String id;
     public String name;
-    /** Bit 0 is Monday ... bit 6 is Sunday: the days the block starts. */
-    public int days;
-    /** Minutes after midnight. */
-    public int start;
-    /** Minutes after midnight. Before start: ends the next day. Equal to start: lasts 24 hours. */
-    public int end;
+    /** The times in the week when it blocks. Each has its own days. */
+    public List<Window> windows = new ArrayList<>();
     /** False: block the apps on the list. True: block everything except the apps on the list. */
     public boolean allowMode;
     public Set<String> apps = new LinkedHashSet<>();
@@ -28,9 +26,7 @@ public final class Schedule {
         Schedule s = new Schedule();
         s.id = UUID.randomUUID().toString();
         s.name = "Block " + number;
-        s.days = ScheduleMath.WEEKDAYS;
-        s.start = 8 * 60;
-        s.end = 12 * 60;
+        s.windows.add(new Window(ScheduleMath.WEEKDAYS, 8 * 60, 12 * 60));
         s.allowMode = false;
         s.enabled = true;
         return s;
@@ -40,29 +36,35 @@ public final class Schedule {
         Schedule s = new Schedule();
         s.id = id;
         s.name = name;
-        s.days = days;
-        s.start = start;
-        s.end = end;
+        for (Window w : windows) {
+            s.windows.add(w.copy());
+        }
         s.allowMode = allowMode;
         s.enabled = enabled;
         s.apps = new LinkedHashSet<>(apps);
         return s;
     }
 
-    /** Minutes left if the window is running at this moment, otherwise -1. Ignores the enabled switch. */
+    /** Minutes left if one of its times is running now, otherwise -1. Ignores the enabled switch. */
     public int remainingMinutes(ZonedDateTime now) {
         int dayIndex = now.getDayOfWeek().getValue() - 1;
         int minute = now.getHour() * 60 + now.getMinute();
-        return ScheduleMath.remainingMinutes(days, start, end, dayIndex, minute);
+        return ScheduleMath.remainingMinutes(windows, dayIndex, minute);
     }
 
     public JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
         o.put("id", id);
         o.put("name", name);
-        o.put("days", days);
-        o.put("start", start);
-        o.put("end", end);
+        JSONArray times = new JSONArray();
+        for (Window w : windows) {
+            JSONObject t = new JSONObject();
+            t.put("days", w.days);
+            t.put("start", w.start);
+            t.put("end", w.end);
+            times.put(t);
+        }
+        o.put("windows", times);
         o.put("allowMode", allowMode);
         o.put("enabled", enabled);
         JSONArray list = new JSONArray();
@@ -80,9 +82,20 @@ public final class Schedule {
             s.id = UUID.randomUUID().toString();
         }
         s.name = o.optString("name", "Block");
-        s.days = o.optInt("days", ScheduleMath.ALL_DAYS) & ScheduleMath.ALL_DAYS;
-        s.start = clampMinute(o.optInt("start", 0));
-        s.end = clampMinute(o.optInt("end", 0));
+        JSONArray times = o.optJSONArray("windows");
+        if (times != null) {
+            for (int i = 0; i < times.length(); i++) {
+                JSONObject t = times.optJSONObject(i);
+                if (t != null) {
+                    s.windows.add(new Window(t.optInt("days", 0) & ScheduleMath.ALL_DAYS,
+                            clampMinute(t.optInt("start", 0)), clampMinute(t.optInt("end", 0))));
+                }
+            }
+        } else if (o.has("days")) {
+            // Version 1.1 kept one time on the schedule itself.
+            s.windows.add(new Window(o.optInt("days", ScheduleMath.ALL_DAYS) & ScheduleMath.ALL_DAYS,
+                    clampMinute(o.optInt("start", 0)), clampMinute(o.optInt("end", 0))));
+        }
         s.allowMode = o.optBoolean("allowMode", false);
         s.enabled = o.optBoolean("enabled", true);
         JSONArray list = o.optJSONArray("apps");

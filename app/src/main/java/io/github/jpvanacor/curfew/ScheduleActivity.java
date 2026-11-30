@@ -12,7 +12,6 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.text.format.DateFormat;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
@@ -32,6 +31,7 @@ import org.json.JSONObject;
 
 import java.text.Collator;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.IntConsumer;
 
 /** Create or edit one schedule. */
 public class ScheduleActivity extends Activity {
@@ -48,10 +49,7 @@ public class ScheduleActivity extends Activity {
     private boolean isNew;
 
     private EditText nameEdit;
-    private final ToggleButton[] dayButtons = new ToggleButton[7];
-    private Button startButton;
-    private Button endButton;
-    private TextView timeHint;
+    private LinearLayout timesBox;
     private RadioButton allowOnly;
     private TextView modeHint;
     private Button appsButton;
@@ -112,43 +110,15 @@ public class ScheduleActivity extends Activity {
         nameEdit.setText(draft.name);
         root.addView(nameEdit, Ui.fullWidth(this, 0, 0));
 
-        root.addView(Ui.section(this, "Days it starts"));
-        LinearLayout days = Ui.row(this);
-        for (int i = 0; i < 7; i++) {
-            ToggleButton t = new ToggleButton(this);
-            String label = ScheduleMath.dayShort(i);
-            t.setTextOn(label);
-            t.setTextOff(label);
-            t.setChecked((draft.days & (1 << i)) != 0);
-            t.setText(label);
-            t.setTextSize(12);
-            t.setAllCaps(false);
-            t.setMinWidth(0);
-            t.setMinimumWidth(0);
-            t.setPadding(0, t.getPaddingTop(), 0, t.getPaddingBottom());
-            days.addView(t, Ui.weight());
-            dayButtons[i] = t;
-        }
-        root.addView(days, Ui.fullWidth(this, 0, 0));
-        LinearLayout presets = Ui.row(this);
-        presets.addView(preset("Every day", ScheduleMath.ALL_DAYS), Ui.weight());
-        presets.addView(preset("Weekdays", ScheduleMath.WEEKDAYS), Ui.weight());
-        presets.addView(preset("Weekend", ScheduleMath.WEEKEND), Ui.weight());
-        root.addView(presets, Ui.fullWidth(this, 0, 0));
-
-        root.addView(Ui.section(this, "Time"));
-        LinearLayout times = Ui.row(this);
-        startButton = new Button(this);
-        startButton.setAllCaps(false);
-        startButton.setOnClickListener(v -> pickTime(true));
-        endButton = new Button(this);
-        endButton.setAllCaps(false);
-        endButton.setOnClickListener(v -> pickTime(false));
-        times.addView(startButton, Ui.weight());
-        times.addView(endButton, Ui.weight());
-        root.addView(times, Ui.fullWidth(this, 0, 0));
-        timeHint = Ui.small(this, "");
-        root.addView(timeHint);
+        root.addView(Ui.section(this, "When"));
+        root.addView(Ui.small(this, "Each time has its own days. Tap one to change it."), Ui.fullWidth(this, 0, 6));
+        timesBox = Ui.column(this, 0);
+        root.addView(timesBox, Ui.fullWidth(this, 0, 0));
+        Button addTime = new Button(this);
+        addTime.setText("Add a time");
+        addTime.setAllCaps(false);
+        addTime.setOnClickListener(v -> editWindow(-1));
+        root.addView(addTime, Ui.fullWidth(this, 2, 0));
 
         root.addView(Ui.section(this, "What to block"));
         RadioGroup mode = new RadioGroup(this);
@@ -190,48 +160,149 @@ public class ScheduleActivity extends Activity {
         }
 
         setContentView(scroll);
-        updateTimes();
+        renderTimes();
         updateApps();
     }
 
-    private Button preset(String label, int mask) {
+    private void renderTimes() {
+        timesBox.removeAllViews();
+        if (draft.windows.isEmpty()) {
+            timesBox.addView(Ui.small(this, "No times yet. Add one below."));
+        }
+        for (int i = 0; i < draft.windows.size(); i++) {
+            final int index = i;
+            Window w = draft.windows.get(i);
+            LinearLayout row = Ui.row(this);
+            int pad = Ui.dp(this, 12);
+            row.setPadding(pad, Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+            row.setBackground(Ui.rounded(this, Ui.CARD));
+            LinearLayout text = Ui.column(this, 0);
+            text.addView(Ui.body(this, ScheduleMath.daysLabel(w.days)));
+            text.addView(Ui.small(this, w.timeLabel()));
+            row.addView(text, Ui.weight());
+            Button remove = new Button(this);
+            remove.setText("Remove");
+            remove.setAllCaps(false);
+            remove.setOnClickListener(v -> {
+                draft.windows.remove(index);
+                renderTimes();
+            });
+            row.addView(remove);
+            row.setOnClickListener(v -> editWindow(index));
+            timesBox.addView(row, Ui.fullWidth(this, 0, 8));
+        }
+    }
+
+    /** Add a time (index -1) or change one. */
+    private void editWindow(int index) {
+        final Window w = index >= 0 ? draft.windows.get(index).copy() : new Window(ScheduleMath.WEEKDAYS, 8 * 60, 12 * 60);
+        LinearLayout box = Ui.column(this, 16);
+
+        box.addView(Ui.small(this, "Days it starts"));
+        LinearLayout daysRow = Ui.row(this);
+        final ToggleButton[] toggles = new ToggleButton[7];
+        for (int i = 0; i < 7; i++) {
+            ToggleButton t = new ToggleButton(this);
+            String label = ScheduleMath.dayShort(i).substring(0, 2);
+            t.setTextOn(label);
+            t.setTextOff(label);
+            t.setChecked((w.days & (1 << i)) != 0);
+            t.setText(label);
+            t.setTextSize(12);
+            t.setAllCaps(false);
+            t.setMinWidth(0);
+            t.setMinimumWidth(0);
+            t.setPadding(0, t.getPaddingTop(), 0, t.getPaddingBottom());
+            daysRow.addView(t, Ui.weight());
+            toggles[i] = t;
+        }
+        box.addView(daysRow, Ui.fullWidth(this, 0, 0));
+
+        LinearLayout quick = Ui.row(this);
+        quick.addView(daysButton("Every day", ScheduleMath.ALL_DAYS, toggles), Ui.weight());
+        quick.addView(daysButton("Weekdays", ScheduleMath.WEEKDAYS, toggles), Ui.weight());
+        quick.addView(daysButton("Weekend", ScheduleMath.WEEKEND, toggles), Ui.weight());
+        box.addView(quick, Ui.fullWidth(this, 0, 8));
+
+        LinearLayout times = Ui.row(this);
+        final Button startButton = new Button(this);
+        startButton.setAllCaps(false);
+        final Button endButton = new Button(this);
+        endButton.setAllCaps(false);
+        times.addView(startButton, Ui.weight());
+        times.addView(endButton, Ui.weight());
+        box.addView(times, Ui.fullWidth(this, 0, 0));
+        final TextView hint = Ui.small(this, "");
+        box.addView(hint);
+
+        final Runnable refresh = () -> {
+            startButton.setText("Start  " + ScheduleMath.hhmm(w.start));
+            endButton.setText("End  " + ScheduleMath.hhmm(w.end));
+            hint.setText(timeHint(w));
+        };
+        startButton.setOnClickListener(v -> pickTime(w.start, m -> {
+            w.start = m;
+            refresh.run();
+        }));
+        endButton.setOnClickListener(v -> pickTime(w.end, m -> {
+            w.end = m;
+            refresh.run();
+        }));
+        refresh.run();
+
+        new AlertDialog.Builder(this)
+                .setTitle(index >= 0 ? "Change this time" : "Add a time")
+                .setView(box)
+                .setPositiveButton("OK", (dialog, which) -> {
+                    int days = 0;
+                    for (int i = 0; i < 7; i++) {
+                        if (toggles[i].isChecked()) {
+                            days |= 1 << i;
+                        }
+                    }
+                    if (days == 0) {
+                        Ui.toast(this, "Pick at least one day. Nothing was changed.");
+                        return;
+                    }
+                    w.days = days;
+                    if (index >= 0) {
+                        draft.windows.set(index, w);
+                    } else {
+                        draft.windows.add(w);
+                    }
+                    renderTimes();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private Button daysButton(String label, int mask, ToggleButton[] toggles) {
         Button b = new Button(this);
         b.setText(label);
         b.setTextSize(12);
         b.setAllCaps(false);
         b.setOnClickListener(v -> {
             for (int i = 0; i < 7; i++) {
-                dayButtons[i].setChecked((mask & (1 << i)) != 0);
+                toggles[i].setChecked((mask & (1 << i)) != 0);
             }
         });
         return b;
     }
 
-    private void pickTime(boolean start) {
-        int m = start ? draft.start : draft.end;
-        new TimePickerDialog(this, (picker, hour, minute) -> {
-            if (start) {
-                draft.start = hour * 60 + minute;
-            } else {
-                draft.end = hour * 60 + minute;
-            }
-            updateTimes();
-        }, m / 60, m % 60, DateFormat.is24HourFormat(this)).show();
+    private void pickTime(int current, IntConsumer onPicked) {
+        new TimePickerDialog(this, (picker, hour, minute) -> onPicked.accept(hour * 60 + minute),
+                current / 60, current % 60, DateFormat.is24HourFormat(this)).show();
     }
 
-    private void updateTimes() {
-        startButton.setText("Start  " + ScheduleMath.hhmm(draft.start));
-        endButton.setText("End  " + ScheduleMath.hhmm(draft.end));
-        String hint;
-        if (draft.end == draft.start) {
-            hint = "Lasts 24 hours, until " + ScheduleMath.hhmm(draft.end) + " the next day.";
-        } else if (draft.end < draft.start) {
-            hint = "Ends the next day at " + ScheduleMath.hhmm(draft.end) + " ("
-                    + ScheduleMath.duration(ScheduleMath.durationMinutes(draft.start, draft.end)) + ").";
-        } else {
-            hint = "Lasts " + ScheduleMath.duration(ScheduleMath.durationMinutes(draft.start, draft.end)) + ".";
+    private static String timeHint(Window w) {
+        String length = ScheduleMath.duration(ScheduleMath.durationMinutes(w.start, w.end));
+        if (w.end == w.start) {
+            return "Lasts 24 hours, until " + ScheduleMath.hhmm(w.end) + " the next day.";
         }
-        timeHint.setText(hint);
+        if (w.end < w.start) {
+            return "Ends the next day at " + ScheduleMath.hhmm(w.end) + " (" + length + ").";
+        }
+        return "Lasts " + length + ".";
     }
 
     private void updateApps() {
@@ -254,8 +325,11 @@ public class ScheduleActivity extends Activity {
             try {
                 names.add(pm.getApplicationLabel(pm.getApplicationInfo(p, 0)).toString());
             } catch (Exception e) {
-                names.add(p);
+                // Not installed on this phone: nothing to show.
             }
+        }
+        if (names.isEmpty()) {
+            return "None of these apps is installed.";
         }
         names.sort(Collator.getInstance());
         int shown = Math.min(names.size(), 8);
@@ -352,8 +426,8 @@ public class ScheduleActivity extends Activity {
 
     private void save() {
         readForm();
-        if (draft.days == 0) {
-            Ui.toast(this, "Pick at least one day.");
+        if (draft.windows.isEmpty()) {
+            Ui.toast(this, "Add at least one time.");
             return;
         }
         if (!draft.allowMode && draft.apps.isEmpty()) {
@@ -366,10 +440,11 @@ public class ScheduleActivity extends Activity {
         }
         int rem = draft.enabled ? draft.remainingMinutes(ZonedDateTime.now()) : -1;
         if (Store.get(this).strict && rem >= 0) {
+            long end = ZonedDateTime.now().truncatedTo(ChronoUnit.MINUTES).plusMinutes(rem).toInstant().toEpochMilli();
             new AlertDialog.Builder(this)
                     .setTitle("This starts now")
-                    .setMessage("Strict mode is on, so this schedule will be locked until "
-                            + ScheduleMath.hhmm(draft.end) + ". You won't be able to change or delete it before then.")
+                    .setMessage("Strict mode is on, so this schedule will be locked until " + Ui.when(this, end)
+                            + ". You won't be able to change or delete it before then.")
                     .setPositiveButton("Start it", (dialog, which) -> commit())
                     .setNegativeButton("Go back", null)
                     .show();
@@ -387,7 +462,7 @@ public class ScheduleActivity extends Activity {
             st.schedules.set(st.schedules.indexOf(current), draft);
         }
         st.saveSchedules();
-        BlockerService.poke();
+        WatchService.start(this);
         finish();
     }
 
@@ -414,13 +489,6 @@ public class ScheduleActivity extends Activity {
     private void readForm() {
         String name = nameEdit.getText().toString().trim();
         draft.name = name.isEmpty() ? "Block" : name;
-        int days = 0;
-        for (int i = 0; i < 7; i++) {
-            if (dayButtons[i].isChecked()) {
-                days |= 1 << i;
-            }
-        }
-        draft.days = days;
         draft.allowMode = allowOnly.isChecked();
     }
 
