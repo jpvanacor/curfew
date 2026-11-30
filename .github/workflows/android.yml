@@ -1,0 +1,59 @@
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "gradle/**"
+      - "build.gradle"
+      - "settings.gradle"
+      - "gradle.properties"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-app
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Check the schedule rules
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Build the APK
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.${{ github.run_number }}
+        run: |
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/curfew.apk"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: 1.${{ github.run_number }}
+        run: |
+          # A published file is never swapped for another: someone may be downloading it. New build, new version.
+          if gh release view "v$V" --json assets --jq '.assets[].name' 2> /dev/null | grep -qx "curfew.apk"; then
+            echo "::warning::Version $V is already published and was left as it is."
+          elif gh release view "v$V" > /dev/null 2>&1; then
+            gh release upload "v$V" curfew.apk
+          else
+            gh release create "v$V" curfew.apk --title "Curfew $V" --notes "Android app. On your phone, download curfew.apk and open it to install or update." --latest
+          fi

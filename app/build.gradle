@@ -1,0 +1,54 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace = 'io.github.jpvanacor.curfew'
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = 'io.github.jpvanacor.curfew'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = Integer.parseInt(System.getenv('VERSION_CODE') ?: '1')
+        versionName = System.getenv('VERSION_NAME') ?: '1.0'
+    }
+
+    signingConfigs {
+        release {
+            // Personal sideloaded app: the key lives in the repository so every build can update the last one.
+            storeFile file('curfew-release.p12')
+            storeType 'pkcs12'
+            storePassword System.getenv('CURFEW_KEY_PASSWORD') ?: 'curfew-release'
+            keyAlias 'curfew'
+            keyPassword System.getenv('CURFEW_KEY_PASSWORD') ?: 'curfew-release'
+            enableV1Signing true
+            enableV2Signing true
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

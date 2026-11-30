@@ -1,0 +1,269 @@
+package io.github.jpvanacor.curfew;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.os.SystemClock;
+import android.provider.AlarmClock;
+import android.provider.Settings;
+import android.telecom.TelecomManager;
+import android.view.inputmethod.InputMethodInfo;
+import android.view.inputmethod.InputMethodManager;
+
+import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Decides what is blocked right now. */
+public final class Engine {
+    /** Longest a strict lock can last: a 24-hour schedule plus a margin. */
+    private static final long MAX_LOCK_MS = 25L * 60 * 60 * 1000;
+    private static final long ESSENTIALS_TTL_MS = 5L * 60 * 1000;
+
+    /** Never blocked, so calls, alarms, typing and the home screen keep working. */
+    private static final String[] ALWAYS_ALLOWED = {
+            "android",
+            "com.android.systemui",
+            "com.android.intentresolver",
+            "com.android.phone",
+            "com.android.server.telecom",
+            "com.android.dialer",
+            "com.google.android.dialer",
+            "com.samsung.android.dialer",
+            "com.android.incallui",
+            "com.samsung.android.incallui",
+            "com.android.emergency",
+            "com.google.android.apps.safetyhub",
+            "com.google.android.permissioncontroller",
+            "com.android.permissioncontroller",
+            "com.google.android.gms",
+            "com.android.documentsui",
+            "com.google.android.documentsui",
+    };
+
+    /** Apps that show Settings pages where Curfew could be switched off, stopped or uninstalled. */
+    public static final Set<String> GUARDED = new HashSet<>(Arrays.asList(
+            "com.android.settings",
+            "com.samsung.accessibility",
+            "com.google.android.packageinstaller",
+            "com.android.packageinstaller",
+            "com.samsung.android.packageinstaller",
+            "com.miui.packageinstaller",
+            "com.miui.securitycenter",
+            "com.samsung.android.lool",
+            "com.samsung.android.sm",
+            "com.google.android.permissioncontroller",
+            "com.android.permissioncontroller",
+            "com.coloros.safecenter",
+            "com.oplus.safecenter",
+            "com.huawei.systemmanager"
+    ));
+
+    /** Answer the home intent but are not launchers (Settings has a fallback home screen). */
+    private static final Set<String> NOT_LAUNCHERS = new HashSet<>(Arrays.asList(
+            "com.android.settings",
+            "com.google.android.setupwizard",
+            "com.android.provision"
+    ));
+
+    private static Set<String> essentials;
+    private static long essentialsAt;
+
+    private Engine() {
+    }
+
+    /** A schedule that is blocking now, and when it ends (wall clock, epoch milliseconds). */
+    public static final class Active {
+        public final Schedule schedule;
+        public final long endsAt;
+
+        Active(Schedule schedule, long endsAt) {
+            this.schedule = schedule;
+            this.endsAt = endsAt;
+        }
+    }
+
+    /** Updates the strict-mode locks and returns the schedules that are blocking now. */
+    public static List<Active> active(Context context) {
+        Store st = Store.get(context);
+        ZonedDateTime now = ZonedDateTime.now();
+        ZonedDateTime minuteStart = now.truncatedTo(ChronoUnit.MINUTES);
+        long wallNow = System.currentTimeMillis();
+        long elapsed = SystemClock.elapsedRealtime();
+        refreshLocks(context, st, now, minuteStart, wallNow, elapsed);
+
+        List<Active> out = new ArrayList<>();
+        for (Schedule s : st.schedules) {
+            long end = -1;
+            int rem = s.enabled ? s.remainingMinutes(now) : -1;
+            if (rem >= 0) {
+                end = minuteStart.plusMinutes(rem).toInstant().toEpochMilli();
+            }
+            if (st.strict) {
+                Long until = st.locks.get(s.id);
+                if (until != null && until > elapsed) {
+                    end = Math.max(end, wallNow + (until - elapsed));
+                }
+            }
+            if (end > wallNow) {
+                out.add(new Active(s, end));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Strict mode keeps a lock per running schedule on the clock that counts time since boot.
+     * Changing the phone's date or time does not move that clock, so it does not end a block early.
+     */
+    private static void refreshLocks(Context context, Store st, ZonedDateTime now, ZonedDateTime minuteStart,
+                                     long wallNow, long elapsed) {
+        if (!st.strict) {
+            if (!st.locks.isEmpty()) {
+                st.locks.clear();
+                st.saveLocks();
+            }
+            return;
+        }
+        boolean changed = false;
+        int boot = bootCount(context);
+        if (boot != st.lockBoot) {
+            st.locks.clear();
+            st.lockBoot = boot;
+            changed = true;
+        }
+        Set<String> ids = new HashSet<>();
+        for (Schedule s : st.schedules) {
+            ids.add(s.id);
+            if (!s.enabled) {
+                continue;
+            }
+            int rem = s.remainingMinutes(now);
+            if (rem < 0) {
+                continue;
+            }
+            long endWall = minuteStart.plusMinutes(rem).toInstant().toEpochMilli();
+            long until = elapsed + Math.min(MAX_LOCK_MS, Math.max(0, endWall - wallNow));
+            Long old = st.locks.get(s.id);
+            if (old == null || until > old + 5000) {
+                st.locks.put(s.id, until);
+                changed = true;
+            }
+        }
+        for (Iterator<Map.Entry<String, Long>> it = st.locks.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<String, Long> e = it.next();
+            if (e.getValue() <= elapsed || !ids.contains(e.getKey())) {
+                it.remove();
+                changed = true;
+            }
+        }
+        if (changed) {
+            st.saveLocks();
+        }
+    }
+
+    private static int bootCount(Context context) {
+        try {
+            return Settings.Global.getInt(context.getContentResolver(), Settings.Global.BOOT_COUNT);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    public static long latestEnd(List<Active> active) {
+        long end = 0;
+        for (Active a : active) {
+            end = Math.max(end, a.endsAt);
+        }
+        return end;
+    }
+
+    public static Active find(List<Active> active, String id) {
+        for (Active a : active) {
+            if (a.schedule.id.equals(id)) {
+                return a;
+            }
+        }
+        return null;
+    }
+
+    /** True if strict mode is on and this schedule is running, so it cannot be changed. */
+    public static boolean isLocked(Context context, String id) {
+        return Store.get(context).strict && find(active(context), id) != null;
+    }
+
+    /** The running schedule that blocks this app and ends last, or null if the app is free. */
+    public static Active blocking(Context context, List<Active> active, String pkg) {
+        if (pkg == null || active.isEmpty() || isEssential(context, pkg)) {
+            return null;
+        }
+        Active best = null;
+        for (Active a : active) {
+            boolean listed = a.schedule.apps.contains(pkg);
+            if (ScheduleMath.blocks(a.schedule.allowMode, listed) && (best == null || a.endsAt > best.endsAt)) {
+                best = a;
+            }
+        }
+        return best;
+    }
+
+    public static synchronized boolean isEssential(Context context, String pkg) {
+        long t = SystemClock.elapsedRealtime();
+        if (essentials == null || t - essentialsAt > ESSENTIALS_TTL_MS) {
+            essentials = loadEssentials(context);
+            essentialsAt = t;
+        }
+        return essentials.contains(pkg);
+    }
+
+    private static Set<String> loadEssentials(Context context) {
+        Set<String> set = new HashSet<>(Arrays.asList(ALWAYS_ALLOWED));
+        set.add(context.getPackageName());
+        PackageManager pm = context.getPackageManager();
+        Set<String> launchers = new HashSet<>();
+        addHandlers(pm, launchers, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+        launchers.removeAll(NOT_LAUNCHERS);
+        set.addAll(launchers);
+        addHandlers(pm, set, new Intent(AlarmClock.ACTION_SHOW_ALARMS));
+        addHandlers(pm, set, new Intent(Intent.ACTION_DIAL));
+        try {
+            TelecomManager tm = (TelecomManager) context.getSystemService(Context.TELECOM_SERVICE);
+            if (tm != null && tm.getDefaultDialerPackage() != null) {
+                set.add(tm.getDefaultDialerPackage());
+            }
+        } catch (Exception ignored) {
+            // No telephony.
+        }
+        try {
+            InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                for (InputMethodInfo info : imm.getEnabledInputMethodList()) {
+                    set.add(info.getPackageName());
+                }
+            }
+        } catch (Exception ignored) {
+            // No keyboards listed.
+        }
+        return set;
+    }
+
+    private static void addHandlers(PackageManager pm, Set<String> out, Intent intent) {
+        try {
+            List<ResolveInfo> list = pm.queryIntentActivities(intent, 0);
+            for (ResolveInfo r : list) {
+                if (r.activityInfo != null) {
+                    out.add(r.activityInfo.packageName);
+                }
+            }
+        } catch (Exception ignored) {
+            // Nothing found.
+        }
+    }
+}
