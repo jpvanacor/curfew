@@ -45,6 +45,15 @@
                 android:value="Self-control app blocker: covers the apps the user blocked during the hours the user scheduled." />
         </service>
 
+        <!-- The Orders of the Day app says its hours changed (Follow Orders). It only makes Curfew read them again. -->
+        <receiver
+            android:name=".OrdersReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.jpvanacor.curfew.ORDERS_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.format.DateUtils;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -20,7 +21,7 @@ import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 
-/** Status, strict mode and the list of schedules. */
+/** Status, strict mode, Follow Orders and the list of schedules. */
 public class MainActivity extends Activity {
     private static final long REFRESH_MS = 20_000;
 
@@ -38,6 +39,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // Opening Curfew asks Orders for its hours again, and the screen is drawn again when they arrive.
+        OrdersSync.changed();
+        OrdersSync.listen(this::render);
         handler.removeCallbacks(refresh);
         handler.post(refresh);
     }
@@ -45,6 +49,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        OrdersSync.listen(null);
         handler.removeCallbacks(refresh);
     }
 
@@ -79,6 +84,14 @@ public class MainActivity extends Activity {
         strict.setOnCheckedChangeListener((button, on) -> onStrictSwitch(on));
         root.addView(strict, Ui.fullWidth(this, 0, 4));
         root.addView(Ui.small(this, strictHelp(st.strict, locked, lockEnd)));
+
+        root.addView(Ui.section(this, "Follow Orders"));
+        Switch follow = new Switch(this);
+        follow.setText(st.follow ? "On" : "Off");
+        follow.setChecked(st.follow);
+        follow.setOnCheckedChangeListener((button, on) -> onFollowSwitch(on));
+        root.addView(follow, Ui.fullWidth(this, 0, 4));
+        root.addView(Ui.small(this, followHelp(st)));
 
         root.addView(Ui.section(this, "Schedules"));
         if (st.schedules.isEmpty()) {
@@ -173,6 +186,62 @@ public class MainActivity extends Activity {
         return "On: each schedule locks while it runs, and so do Settings and the app installer.";
     }
 
+    private String followHelp(Store st) {
+        if (!st.follow) {
+            return "Off: Study, Screens off and Work run at their fixed weekly times.\n"
+                    + "On: they run at the hours the Orders of the Day app plans for each day. The wake ladder, the "
+                    + "work timer, days off and one-off events move those hours, and Curfew moves with them.";
+        }
+        String text;
+        if (OrdersSync.hasOrders(st, System.currentTimeMillis())) {
+            text = "On: hours from Orders, last sent " + sent(st.ordersAt) + ".";
+        } else if (st.ordersAt > 0) {
+            text = "On, but Orders last sent its hours " + sent(st.ordersAt) + ". Open Orders of the Day so it sends "
+                    + "them again. Until then the fixed weekly times are used.";
+        } else {
+            text = "On, but Orders hasn't sent its hours yet. Open Orders of the Day (version 43 or later). "
+                    + "Until then the fixed weekly times are used.";
+        }
+        boolean any = false;
+        for (String id : Presets.ids()) {
+            any |= st.find(id) != null;
+        }
+        if (!any) {
+            text += "\nNone of the three schedules is in your list yet: add one under \"Ready-made from Orders\".";
+        }
+        if (st.strict) {
+            text += "\nStrict mode: today's blocks can be added or get longer, never shorter. Shorter hours start the next day.";
+        }
+        return text;
+    }
+
+    /** "today at 14:02", or with the date when it was another day. */
+    private String sent(long at) {
+        if (DateUtils.isToday(at)) {
+            return "today at " + DateUtils.formatDateTime(this, at, DateUtils.FORMAT_SHOW_TIME);
+        }
+        return "on " + DateUtils.formatDateTime(this, at, DateUtils.FORMAT_SHOW_WEEKDAY | DateUtils.FORMAT_SHOW_DATE
+                | DateUtils.FORMAT_SHOW_TIME | DateUtils.FORMAT_ABBREV_ALL);
+    }
+
+    /** What is left of today for a schedule that follows Orders: "now - 10:00, 20:20 - 20:50". */
+    private String todayLabel(List<OrdersLink.Span> spans) {
+        long now = System.currentTimeMillis();
+        StringBuilder sb = new StringBuilder();
+        if (spans != null) {
+            for (OrdersLink.Span s : spans) {
+                if (s.end <= now) {
+                    continue;
+                }
+                if (sb.length() > 0) {
+                    sb.append(", ");
+                }
+                sb.append(s.start <= now ? "now" : Ui.when(this, s.start)).append(" - ").append(Ui.when(this, s.end));
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : "nothing more";
+    }
+
     private View card(Schedule s, Engine.Active running, boolean strictLocked) {
         LinearLayout card = Ui.column(this, 14);
         card.setBackground(Ui.rounded(this, running != null ? Ui.CARD_RUNNING : Ui.CARD));
@@ -188,17 +257,27 @@ public class MainActivity extends Activity {
         top.addView(on);
         card.addView(top);
 
-        int shown = 0;
-        for (Window w : s.windows) {
-            if (shown == 3) {
-                card.addView(Ui.small(this, "and " + (s.windows.size() - shown) + " more"));
-                break;
+        Store st = Store.get(this);
+        boolean followed = st.follow && s.enabled && Presets.isPreset(s.id);
+        if (followed && OrdersSync.hasOrders(st, System.currentTimeMillis())) {
+            // Its own weekly times are not in use: show the hours it runs on today.
+            card.addView(Ui.small(this, "Today, from Orders: " + todayLabel(st.promised.get(s.id))));
+        } else {
+            int shown = 0;
+            for (Window w : s.windows) {
+                if (shown == 3) {
+                    card.addView(Ui.small(this, "and " + (s.windows.size() - shown) + " more"));
+                    break;
+                }
+                card.addView(Ui.small(this, w.label()));
+                shown++;
             }
-            card.addView(Ui.small(this, w.label()));
-            shown++;
-        }
-        if (s.windows.isEmpty()) {
-            card.addView(Ui.small(this, "No times yet"));
+            if (s.windows.isEmpty()) {
+                card.addView(Ui.small(this, "No times yet"));
+            }
+            if (followed) {
+                card.addView(Ui.small(this, "Orders hasn't sent its hours: these fixed times are in use."));
+            }
         }
         card.addView(Ui.small(this, appsLabel(s)));
         if (running != null) {
@@ -232,7 +311,9 @@ public class MainActivity extends Activity {
             }
             if (!header) {
                 root.addView(Ui.section(this, "Ready-made from Orders"));
-                root.addView(Ui.small(this, "Built from your Orders of the Day routine. Add one, then tap it to change anything."),
+                root.addView(Ui.small(this, "Built from your Orders of the Day routine. Add one, then tap it to change anything."
+                        + (st.follow ? " Follow Orders is on: once added, it runs at the hours Orders sends, and the "
+                        + "times shown here are only what it falls back on." : "")),
                         Ui.fullWidth(this, 0, 8));
                 header = true;
             }
@@ -262,9 +343,10 @@ public class MainActivity extends Activity {
             return;
         }
         Schedule s = Presets.build(this, id);
-        int rem = s.remainingMinutes(ZonedDateTime.now());
-        if (st.strict && rem >= 0) {
-            long end = ZonedDateTime.now().truncatedTo(ChronoUnit.MINUTES).plusMinutes(rem).toInstant().toEpochMilli();
+        ZonedDateTime now = ZonedDateTime.now();
+        long wallNow = System.currentTimeMillis();
+        long end = Engine.endOf(st, s, now, now.truncatedTo(ChronoUnit.MINUTES), wallNow);
+        if (st.strict && end > wallNow) {
             new AlertDialog.Builder(this)
                     .setTitle("This starts now")
                     .setMessage("Strict mode is on, so \"" + s.name + "\" will be locked until " + Ui.when(this, end)
@@ -322,6 +404,52 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Turn on", (dialog, which) -> {
                     st.strict = true;
                     st.saveStrict();
+                    WatchService.start(this);
+                    render();
+                })
+                .setNegativeButton("Cancel", (dialog, which) -> render())
+                .setOnCancelListener(dialog -> render())
+                .show();
+    }
+
+    private void onFollowSwitch(boolean on) {
+        Store st = Store.get(this);
+        if (on == st.follow) {
+            return;
+        }
+        if (!on) {
+            long end = 0;
+            if (st.strict) {
+                for (Engine.Active a : Engine.active(this)) {
+                    if (Presets.isPreset(a.schedule.id)) {
+                        end = Math.max(end, a.endsAt);
+                    }
+                }
+            }
+            if (end > 0) {
+                Ui.toast(this, "Follow Orders stays on until " + Ui.when(this, end)
+                        + ": a schedule that follows it is running in strict mode.");
+                render();
+                return;
+            }
+            st.follow = false;
+            st.saveFollow();
+            WatchService.start(this);
+            render();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Follow Orders?")
+                .setMessage("Study, Screens off and Work will run at the hours the Orders of the Day app plans for "
+                        + "each day, instead of their fixed weekly times. If Orders says one of them is running "
+                        + "now, it starts right away." + (st.strict
+                        ? " Strict mode is on: it will be locked until it ends, and today's blocks can be added "
+                        + "or get longer, never shorter."
+                        : ""))
+                .setPositiveButton("Turn on", (dialog, which) -> {
+                    st.follow = true;
+                    st.saveFollow();
+                    OrdersSync.changed();
                     WatchService.start(this);
                     render();
                 })

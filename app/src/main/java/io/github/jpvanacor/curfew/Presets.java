@@ -16,6 +16,8 @@ import java.util.TreeSet;
 /**
  * Ready-made schedules taken from the Orders of the Day routine (version 27, November 2026):
  * normal days, Wednesday at the office, the goal wake times (06:45 on weekdays, 07:30 on weekends).
+ * With Follow Orders on, these three run at the hours Orders sends for each day (OrdersLink), and the times here are
+ * what they fall back on.
  */
 final class Presets {
     /** The Orders of the Day app stays open in the whole-phone blocks: its checklists and alarm live there. */
@@ -75,6 +77,10 @@ final class Presets {
 
     static List<String> ids() {
         return Arrays.asList(STUDY, SCREENS_OFF, WORK);
+    }
+
+    static boolean isPreset(String id) {
+        return STUDY.equals(id) || SCREENS_OFF.equals(id) || WORK.equals(id);
     }
 
     static String name(String id) {

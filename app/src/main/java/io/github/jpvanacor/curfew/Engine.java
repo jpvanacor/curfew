@@ -11,6 +11,7 @@ import android.telecom.TelecomManager;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 
+import java.time.Clock;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -76,7 +77,18 @@ public final class Engine {
     private static Set<String> essentials;
     private static long essentialsAt;
 
+    /** Tests move the clock. Null on the phone: the phone's own clock and time zone. */
+    static Clock clockOverride;
+
     private Engine() {
+    }
+
+    static ZonedDateTime now() {
+        return clockOverride != null ? ZonedDateTime.now(clockOverride) : ZonedDateTime.now();
+    }
+
+    static long wallNow() {
+        return clockOverride != null ? clockOverride.millis() : System.currentTimeMillis();
     }
 
     /** A schedule that is blocking now, and when it ends (wall clock, epoch milliseconds). */
@@ -90,22 +102,19 @@ public final class Engine {
         }
     }
 
-    /** Updates the strict-mode locks and returns the schedules that are blocking now. */
+    /** Updates the strict-mode locks and returns the schedules that are blocking now. Main thread only. */
     public static List<Active> active(Context context) {
         Store st = Store.get(context);
-        ZonedDateTime now = ZonedDateTime.now();
+        ZonedDateTime now = now();
         ZonedDateTime minuteStart = now.truncatedTo(ChronoUnit.MINUTES);
-        long wallNow = System.currentTimeMillis();
+        long wallNow = wallNow();
         long elapsed = SystemClock.elapsedRealtime();
+        OrdersSync.refresh(context, st, now, wallNow, elapsed);
         refreshLocks(context, st, now, minuteStart, wallNow, elapsed);
 
         List<Active> out = new ArrayList<>();
         for (Schedule s : st.schedules) {
-            long end = -1;
-            int rem = s.enabled ? s.remainingMinutes(now) : -1;
-            if (rem >= 0) {
-                end = minuteStart.plusMinutes(rem).toInstant().toEpochMilli();
-            }
+            long end = s.enabled ? endOf(st, s, now, minuteStart, wallNow) : -1;
             if (st.strict) {
                 Long until = st.locks.get(s.id);
                 if (until != null && until > elapsed) {
@@ -117,6 +126,20 @@ public final class Engine {
             }
         }
         return out;
+    }
+
+    /**
+     * When this schedule's running block ends (wall clock, epoch milliseconds), or -1 if it is not running.
+     * A ready-made schedule that follows Orders runs on the hours Orders sent, or on its fixed weekly times while
+     * there are none; in strict mode also on what was promised for today (OrdersLink has the rules).
+     * Ignores the enabled switch.
+     */
+    static long endOf(Store st, Schedule s, ZonedDateTime now, ZonedDateTime minuteStart, long wallNow) {
+        if (st.follow && Presets.isPreset(s.id)) {
+            return OrdersLink.endOf(OrdersSync.source(st, s, now, wallNow), st.promised.get(s.id), wallNow, st.strict);
+        }
+        int rem = s.remainingMinutes(now);
+        return rem >= 0 ? minuteStart.plusMinutes(rem).toInstant().toEpochMilli() : -1;
     }
 
     /**
@@ -145,11 +168,10 @@ public final class Engine {
             if (!s.enabled) {
                 continue;
             }
-            int rem = s.remainingMinutes(now);
-            if (rem < 0) {
+            long endWall = endOf(st, s, now, minuteStart, wallNow);
+            if (endWall < 0) {
                 continue;
             }
-            long endWall = minuteStart.plusMinutes(rem).toInstant().toEpochMilli();
             long until = elapsed + Math.min(MAX_LOCK_MS, Math.max(0, endWall - wallNow));
             Long old = st.locks.get(s.id);
             if (old == null || until > old + 5000) {

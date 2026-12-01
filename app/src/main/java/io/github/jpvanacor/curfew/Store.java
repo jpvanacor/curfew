@@ -23,6 +23,13 @@ public final class Store {
     public final Map<String, Long> locks = new HashMap<>();
     /** The boot the locks belong to. elapsedRealtime() starts again at every boot. */
     public int lockBoot = -1;
+    /** Follow Orders: the three ready-made schedules take each day's hours from the Orders of the Day app. */
+    public boolean follow;
+    /** What Orders last handed over (OrdersLink has the format), and when Orders wrote it (wall clock). */
+    public String ordersData = "";
+    public long ordersAt;
+    /** Today's promise for each ready-made schedule: in strict mode it only grows (OrdersLink.accept). */
+    public final Map<String, List<OrdersLink.Span>> promised = new HashMap<>();
 
     private final SharedPreferences prefs;
 
@@ -61,6 +68,29 @@ public final class Store {
             // No locks.
         }
         lockBoot = prefs.getInt("lockBoot", -1);
+        follow = prefs.getBoolean("follow", false);
+        ordersData = prefs.getString("ordersData", "");
+        ordersAt = prefs.getLong("ordersAt", 0);
+        promised.clear();
+        for (String id : Presets.ids()) {
+            promised.put(id, OrdersLink.read(prefs.getString("promised." + id, "")));
+        }
+    }
+
+    public synchronized void saveFollow() {
+        prefs.edit().putBoolean("follow", follow).apply();
+    }
+
+    public synchronized void saveOrders() {
+        prefs.edit().putString("ordersData", ordersData).putLong("ordersAt", ordersAt).apply();
+    }
+
+    public synchronized void savePromised() {
+        SharedPreferences.Editor e = prefs.edit();
+        for (String id : Presets.ids()) {
+            e.putString("promised." + id, OrdersLink.write(promised.get(id)));
+        }
+        e.apply();
     }
 
     public synchronized void saveSchedules() {

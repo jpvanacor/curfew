@@ -34,6 +34,26 @@ Built from the Orders of the Day routine (version 27, November 2026), with the g
 
 Add them in the app under "Ready-made from Orders", then tap one to change anything.
 
+## Follow Orders
+
+With **Follow Orders** on, those three schedules stop using their fixed weekly times and run at the hours the [Orders of the Day](https://github.com/jpvanacor/orders-of-the-day) app (version 43 or later) plans for each day:
+
+| Schedule | Runs during |
+| --- | --- |
+| Study | Orders' study blocks (phone in the drawer). Not the evening prep for the next day. |
+| Work | Orders' work blocks. |
+| Screens off | From Orders' wind-down to its alarm. |
+
+The wake ladder, the tuning, the work timer, days off, sick days, urgent days and one-off events move those hours from day to day, and Curfew moves with them. With nothing set in Orders, they are the fixed times of the table above.
+
+- Orders tells Curfew each time its hours change. Curfew also asks when it starts, when it is opened and every six hours.
+- Curfew takes the hours only from the Orders app itself, cuts any block at 14 hours, and uses hours for six days. After six days without news from Orders (or without Orders on the phone), the fixed weekly times come back.
+- The schedule's own times, shown when you edit it, are only that fallback. Its name, its apps and its on/off switch work as before. Your other schedules are not touched.
+
+**With strict mode on**, a change made in Orders the same day can add a block or make one longer, never shorter: what was set for today stays. Shorter hours count from the next day. So a day marked off or sick that morning, an event added the same day, or a work timer that ends early do not free the phone that day. Made the day before, they do.
+
+Follow Orders can be switched off whenever no schedule that follows it is running in strict mode.
+
 ## Strict mode
 
 With strict mode on, while a schedule runs you can't:
@@ -53,3 +73,5 @@ Changing the phone's date or time does not end a block early. You can still add 
 ## Build
 
 Every push to `main` runs the unit tests, builds the signed APK and publishes it as a release (GitHub Actions, `.github/workflows/android.yml`). The signing key is in the repository on purpose, so every build can update the last one: this is a personal sideloaded app.
+
+`tests/follow/run.sh` runs Follow Orders end to end without a phone: the app's real code against a fake phone whose clocks, storage and Orders app the simulation controls (a day in strict mode, restarts, a changed clock). It is run by hand; it needs a JDK, the SDK's `android.jar` and an `org.json` jar.
