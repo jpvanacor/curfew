@@ -10,6 +10,8 @@ import android.content.pm.ResolveInfo;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.Editable;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.text.TextWatcher;
 import android.text.format.DateFormat;
 import android.view.View;
@@ -54,6 +56,9 @@ public class ScheduleActivity extends Activity {
     private TextView modeHint;
     private Button appsButton;
     private TextView appsSummary;
+    /** Null for a ready-made schedule: those have no allowance. */
+    private EditText limitEdit;
+    private TextView limitHint;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -151,6 +156,40 @@ public class ScheduleActivity extends Activity {
         appsSummary = Ui.small(this, "");
         root.addView(appsSummary);
 
+        root.addView(Ui.section(this, "Allowance"));
+        if (Presets.isPreset(draft.id)) {
+            root.addView(Ui.small(this, "The ready-made schedules block for the whole of their times. For an allowance, "
+                    + "add a schedule of your own."));
+        } else {
+            LinearLayout row = Ui.row(this);
+            limitEdit = new EditText(this);
+            limitEdit.setSingleLine(true);
+            limitEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+            limitEdit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(4)});
+            limitEdit.setEms(4);
+            limitEdit.setHint("0");
+            limitEdit.setText(draft.limitMinutes > 0 ? String.valueOf(draft.limitMinutes) : "");
+            row.addView(limitEdit);
+            row.addView(Ui.body(this, "  minutes in each time"), Ui.weight());
+            root.addView(row, Ui.fullWidth(this, 0, 0));
+            limitHint = Ui.small(this, "");
+            root.addView(limitHint);
+            limitEdit.addTextChangedListener(new TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+                }
+
+                @Override
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                }
+
+                @Override
+                public void afterTextChanged(Editable s) {
+                    updateLimit();
+                }
+            });
+        }
+
         Button save = new Button(this);
         save.setText(isNew ? "Create schedule" : "Save");
         save.setOnClickListener(v -> save());
@@ -167,6 +206,43 @@ public class ScheduleActivity extends Activity {
         setContentView(scroll);
         renderTimes();
         updateApps();
+    }
+
+    /** The allowance typed in the form: 0 when the field is empty, is not there, or holds no number. */
+    private int typedLimit() {
+        if (limitEdit == null) {
+            return 0;
+        }
+        try {
+            int n = Integer.parseInt(limitEdit.getText().toString().trim());
+            return Math.max(0, Math.min(ScheduleMath.MINUTES_PER_DAY - 1, n));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private void updateLimit() {
+        if (limitHint == null) {
+            return;
+        }
+        int n = typedLimit();
+        if (n == 0) {
+            limitHint.setText("0 or empty: no allowance, blocked for the whole of each time.\n"
+                    + "With a number, the apps can be used that many minutes in each time, all of them together, and "
+                    + "are blocked from then until that time ends.");
+            return;
+        }
+        StringBuilder sb = new StringBuilder("In each time the apps can be used for " + ScheduleMath.duration(n)
+                + ", all of them together. Then they are blocked until that time ends. Every time starts with the full "
+                + ScheduleMath.duration(n) + ": nothing is carried over. Outside the times the apps are free.");
+        for (Window w : draft.windows) {
+            if (ScheduleMath.durationMinutes(w.start, w.end) <= n) {
+                sb.append("\nNote: ").append(w.timeLabel()).append(" is not longer than the allowance, so nothing is "
+                        + "ever blocked in it.");
+                break;
+            }
+        }
+        limitHint.setText(sb);
     }
 
     private void renderTimes() {
@@ -196,6 +272,7 @@ public class ScheduleActivity extends Activity {
             row.setOnClickListener(v -> editWindow(index));
             timesBox.addView(row, Ui.fullWidth(this, 0, 8));
         }
+        updateLimit();
     }
 
     /** Add a time (index -1) or change one. */
@@ -443,15 +520,32 @@ public class ScheduleActivity extends Activity {
             Ui.toast(this, "This schedule is running in strict mode. You can edit it after it ends.");
             return;
         }
-        // Would it be running right away? By its own times, or by Orders' hours when it follows them.
+        if (ScheduleMath.coversWeek(draft.windows)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("These times cover the whole week")
+                    .setMessage("They leave no gap, so this schedule would always be running. With strict mode on it "
+                            + "could never be changed or deleted again, and strict mode could never be turned off.")
+                    .setPositiveButton("Save anyway", (dialog, which) -> confirmStart())
+                    .setNegativeButton("Go back", null)
+                    .show();
+            return;
+        }
+        confirmStart();
+    }
+
+    /** Saves, after a warning when strict mode would hold the schedule right away. */
+    private void confirmStart() {
+        // Would it be running now? By its own times, or by Orders' hours when it follows them.
         Store st = Store.get(this);
-        ZonedDateTime now = ZonedDateTime.now();
-        long wallNow = System.currentTimeMillis();
-        long end = draft.enabled ? Engine.firmEndOf(st, draft, now, now.truncatedTo(ChronoUnit.MINUTES), wallNow) : -1;
+        ZonedDateTime now = Engine.now();
+        long wallNow = Engine.wallNow();
+        long end = draft.enabled ? Engine.lockEndOf(st, draft, now, now.truncatedTo(ChronoUnit.MINUTES), wallNow) : -1;
         if (st.strict && end > wallNow) {
             new AlertDialog.Builder(this)
                     .setTitle("This starts now")
-                    .setMessage("Strict mode is on, so this schedule will be locked until " + Ui.when(this, end)
+                    .setMessage((draft.limited()
+                            ? "Strict mode is on and one of this schedule's times is running, so it will be locked until "
+                            : "Strict mode is on, so this schedule will be locked until ") + Ui.when(this, end)
                             + ". You won't be able to change or delete it before then.")
                     .setPositiveButton("Start it", (dialog, which) -> commit())
                     .setNegativeButton("Go back", null)
@@ -498,6 +592,9 @@ public class ScheduleActivity extends Activity {
         String name = nameEdit.getText().toString().trim();
         draft.name = name.isEmpty() ? "Block" : name;
         draft.allowMode = allowOnly.isChecked();
+        if (limitEdit != null) {
+            draft.limitMinutes = typedLimit();
+        }
     }
 
     private static final class AppEntry {

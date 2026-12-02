@@ -56,8 +56,11 @@ public class MainActivity extends Activity {
     private void render() {
         final int keepScroll = scroll != null ? scroll.getScrollY() : 0;
         Store st = Store.get(this);
-        List<Engine.Active> active = Engine.active(this);
-        long lockEnd = Engine.heldUntil(active);
+        Engine.Look look = Engine.look(this);
+        List<Engine.Active> active = look.active;
+        // Strict mode holds schedules and its own switch until lockEnd, and Settings until guardEnd.
+        long lockEnd = look.heldUntil();
+        long guardEnd = Engine.heldUntil(active);
         boolean locked = lockEnd > 0;
 
         scroll = new ScrollView(this);
@@ -68,12 +71,17 @@ public class MainActivity extends Activity {
         root.addView(Ui.title(this, getString(R.string.app_name)));
         addStatus(root);
 
-        if (!active.isEmpty()) {
+        if (!active.isEmpty() || !look.metered.isEmpty()) {
             root.addView(Ui.section(this, "Running now"));
             for (Engine.Active a : active) {
-                TextView t = Ui.body(this, a.schedule.name + " until " + Ui.when(this, a.endsAt));
+                TextView t = Ui.body(this, a.schedule.name + " until " + Ui.when(this, a.endsAt)
+                        + (a.schedule.limited() ? " (allowance used up)" : ""));
                 t.setTextColor(Ui.GREEN);
                 root.addView(t);
+            }
+            for (Engine.Metered m : look.metered) {
+                root.addView(Ui.body(this, m.schedule.name + ": " + ScheduleMath.left(m.leftMs) + " left until "
+                        + Ui.when(this, m.endsAt)));
             }
         }
 
@@ -83,7 +91,7 @@ public class MainActivity extends Activity {
         strict.setChecked(st.strict);
         strict.setOnCheckedChangeListener((button, on) -> onStrictSwitch(on));
         root.addView(strict, Ui.fullWidth(this, 0, 4));
-        root.addView(Ui.small(this, strictHelp(st.strict, locked, lockEnd)));
+        root.addView(Ui.small(this, strictHelp(st.strict, lockEnd, guardEnd)));
 
         root.addView(Ui.section(this, "Follow Orders"));
         Switch follow = new Switch(this);
@@ -99,7 +107,8 @@ public class MainActivity extends Activity {
         }
         for (Schedule s : st.schedules) {
             Engine.Active running = Engine.find(active, s.id);
-            root.addView(card(s, running, running != null && running.heldUntil > 0), Ui.fullWidth(this, 0, 10));
+            root.addView(card(s, running, running != null && running.heldUntil > 0, look.metered(s.id)),
+                    Ui.fullWidth(this, 0, 10));
         }
 
         Button add = new Button(this);
@@ -174,17 +183,31 @@ public class MainActivity extends Activity {
         return maker.contains("xiaomi") || maker.contains("redmi") || maker.contains("poco");
     }
 
-    private String strictHelp(boolean strict, boolean locked, long lockEnd) {
+    /**
+     * @param lockEnd  until when strict mode holds a schedule and its own switch, or 0
+     * @param guardEnd until when it holds a running block, and with it Settings and the app installer, or 0
+     */
+    private String strictHelp(boolean strict, long lockEnd, long guardEnd) {
         if (!strict) {
             return "Off: you can edit or turn off any schedule at any time.\n"
                     + "On: while a schedule runs, you can't edit, turn off or delete it, turn strict mode off, "
-                    + "or open Settings and the app installer. Changing the phone's clock won't end a block early.";
+                    + "or open Settings and the app installer. Changing the phone's clock won't end a block early.\n"
+                    + "A schedule with an allowance can't be changed for the whole of its time; Settings and the app "
+                    + "installer lock only once its minutes are used up.";
         }
-        if (locked) {
+        if (lockEnd > 0 && guardEnd >= lockEnd) {
             return "Locked until " + Ui.when(this, lockEnd) + ". Running schedules, this switch, Settings and "
                     + "the app installer unlock when the block ends.";
         }
-        return "On: each schedule locks while it runs, and so do Settings and the app installer.";
+        if (lockEnd > 0) {
+            return "Locked until " + Ui.when(this, lockEnd) + ": a schedule with an allowance is in its time, so it and "
+                    + "this switch can't be changed. " + (guardEnd > 0
+                    ? "Settings and the app installer are locked until " + Ui.when(this, guardEnd) + "."
+                    : "Settings and the app installer stay open while minutes are left.");
+        }
+        return "On: each schedule locks while it runs, and so do Settings and the app installer. A schedule with an "
+                + "allowance locks for the whole of its time; Settings and the app installer only once its minutes are "
+                + "used up.";
     }
 
     private String followHelp(Store st) {
@@ -194,7 +217,7 @@ public class MainActivity extends Activity {
                     + "work timer, days off and one-off events move those hours, and Curfew moves with them.";
         }
         String text;
-        if (OrdersSync.hasOrders(st, System.currentTimeMillis())) {
+        if (OrdersSync.hasOrders(st, Engine.wallNow())) {
             text = "On: hours from Orders, last sent " + sent(st.ordersAt) + ".";
         } else if (st.ordersAt > 0) {
             text = "On, but Orders last sent its hours " + sent(st.ordersAt) + ". Open Orders of the Day so it sends "
@@ -233,7 +256,7 @@ public class MainActivity extends Activity {
     }
 
     private String spansLabel(List<OrdersLink.Span> spans) {
-        long now = System.currentTimeMillis();
+        long now = Engine.wallNow();
         StringBuilder sb = new StringBuilder();
         if (spans != null) {
             for (OrdersLink.Span s : spans) {
@@ -249,7 +272,7 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
-    private View card(Schedule s, Engine.Active running, boolean strictLocked) {
+    private View card(Schedule s, Engine.Active running, boolean strictLocked, Engine.Metered metered) {
         LinearLayout card = Ui.column(this, 14);
         card.setBackground(Ui.rounded(this, running != null ? Ui.CARD_RUNNING : Ui.CARD));
 
@@ -266,10 +289,10 @@ public class MainActivity extends Activity {
 
         Store st = Store.get(this);
         boolean followed = st.follow && s.enabled && Presets.isPreset(s.id);
-        if (followed && OrdersSync.hasOrders(st, System.currentTimeMillis())) {
+        if (followed && OrdersSync.hasOrders(st, Engine.wallNow())) {
             // Its own weekly times are not in use: show the hours it runs on today.
             card.addView(Ui.small(this, "Today, from Orders: " + todayLabel(st.promised.get(s.id))));
-            String pick = spansLabel(OrdersSync.softToday(st, s, ZonedDateTime.now(), System.currentTimeMillis()));
+            String pick = spansLabel(OrdersSync.softToday(st, s, Engine.now(), Engine.wallNow()));
             if (!pick.isEmpty()) {
                 card.addView(Ui.small(this, "Your pick in Orders, not held: " + pick));
             }
@@ -292,10 +315,17 @@ public class MainActivity extends Activity {
         }
         card.addView(Ui.small(this, appsLabel(s)));
         if (running != null) {
-            TextView r = Ui.small(this, "Running until " + Ui.when(this, running.endsAt)
+            TextView r = Ui.small(this, (s.limited() ? "Allowance used up: blocked until " : "Running until ")
+                    + Ui.when(this, running.endsAt)
                     + (strictLocked ? " (locked)" : st.strict ? " (not held: your pick in Orders)" : ""));
             r.setTextColor(Ui.GREEN);
             card.addView(r);
+        } else if (metered != null) {
+            card.addView(Ui.small(this, ScheduleMath.left(metered.leftMs) + " left of "
+                    + ScheduleMath.duration(s.limitMinutes) + ", until " + Ui.when(this, metered.endsAt)
+                    + (metered.heldUntil <= 0 ? ""
+                    : metered.heldUntil == metered.endsAt ? " (locked)"
+                    : " (locked until " + Ui.when(this, metered.heldUntil) + ")")));
         }
         if (!s.enabled) {
             card.setAlpha(0.6f);
@@ -307,10 +337,11 @@ public class MainActivity extends Activity {
     private static String appsLabel(Schedule s) {
         int n = s.apps.size();
         String apps = n == 1 ? "1 app" : n + " apps";
-        if (s.allowMode) {
-            return n == 0 ? "Blocks the whole phone" : "Blocks the whole phone except " + apps;
+        String what = s.allowMode ? (n == 0 ? "the whole phone" : "the whole phone except " + apps) : apps;
+        if (s.limited()) {
+            return "Allows " + ScheduleMath.duration(s.limitMinutes) + " of " + what + " in each time, then blocks";
         }
-        return "Blocks " + apps;
+        return "Blocks " + what;
     }
 
     /** Ready-made schedules from the Orders of the Day routine that are not in the list yet. */
@@ -354,8 +385,8 @@ public class MainActivity extends Activity {
             return;
         }
         Schedule s = Presets.build(this, id);
-        ZonedDateTime now = ZonedDateTime.now();
-        long wallNow = System.currentTimeMillis();
+        ZonedDateTime now = Engine.now();
+        long wallNow = Engine.wallNow();
         long end = Engine.firmEndOf(st, s, now, now.truncatedTo(ChronoUnit.MINUTES), wallNow);
         if (st.strict && end > wallNow) {
             new AlertDialog.Builder(this)
@@ -395,7 +426,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (!on) {
-            long held = Engine.heldUntil(Engine.active(this));
+            long held = Engine.look(this).heldUntil();
             if (held > 0) {
                 Ui.toast(this, "Strict mode stays on until " + Ui.when(this, held) + ".");
                 render();
@@ -487,9 +518,9 @@ public class MainActivity extends Activity {
     }
 
     private void openEditor(String id) {
-        if (Engine.isLocked(this, id)) {
-            Engine.Active a = Engine.find(Engine.active(this), id);
-            Ui.toast(this, "Locked by strict mode until " + (a != null ? Ui.when(this, a.heldUntil) : "the block ends") + ".");
+        long held = Engine.look(this).heldUntil(id);
+        if (held > 0) {
+            Ui.toast(this, "Locked by strict mode until " + Ui.when(this, held) + ".");
             return;
         }
         startActivity(new Intent(this, ScheduleActivity.class).putExtra(ScheduleActivity.EXTRA_ID, id));

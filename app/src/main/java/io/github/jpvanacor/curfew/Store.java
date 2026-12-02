@@ -30,6 +30,13 @@ public final class Store {
     public long ordersAt;
     /** Today's promise for each ready-made schedule: in strict mode it only grows (OrdersLink.accept). */
     public final Map<String, List<OrdersLink.Span>> promised = new HashMap<>();
+    /**
+     * Allowances: schedule id to what was used in each of its times (the time's key to milliseconds).
+     * Allowance has the rules.
+     */
+    public final Map<String, Map<Long, Long>> usage = new HashMap<>();
+    /** What was used changed since it was last written. */
+    private boolean usageDirty;
 
     private final SharedPreferences prefs;
 
@@ -87,6 +94,78 @@ public final class Store {
         for (String id : Presets.ids()) {
             promised.put(id, OrdersLink.read(prefs.getString("promised." + id, "")));
         }
+        usage.clear();
+        usageDirty = false;
+        try {
+            JSONObject all = new JSONObject(prefs.getString("usage", "{}"));
+            Iterator<String> ids = all.keys();
+            while (ids.hasNext()) {
+                String id = ids.next();
+                JSONObject one = all.optJSONObject(id);
+                if (one == null) {
+                    continue;
+                }
+                Map<Long, Long> used = new HashMap<>();
+                Iterator<String> keys = one.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    try {
+                        used.put(Long.parseLong(key), Math.max(0, one.getLong(key)));
+                    } catch (Exception ignored) {
+                        // A damaged entry.
+                    }
+                }
+                usage.put(id, used);
+            }
+        } catch (Exception ignored) {
+            // Nothing used.
+        }
+    }
+
+    /** What was used in each time of this schedule: the map itself, to add to. */
+    public Map<Long, Long> usageOf(String id) {
+        Map<Long, Long> used = usage.get(id);
+        if (used == null) {
+            used = new HashMap<>();
+            usage.put(id, used);
+        }
+        return used;
+    }
+
+    public void touchUsage() {
+        usageDirty = true;
+    }
+
+    public boolean usageDirty() {
+        return usageDirty;
+    }
+
+    /**
+     * Writes what was used, without the times that are long over and the schedules that are gone.
+     *
+     * @param today days since 1970, in the phone's time zone
+     */
+    public synchronized void saveUsage(long today) {
+        JSONObject all = new JSONObject();
+        for (Iterator<Map.Entry<String, Map<Long, Long>>> it = usage.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<String, Map<Long, Long>> e = it.next();
+            Allowance.prune(e.getValue(), today);
+            if (e.getValue().isEmpty() || find(e.getKey()) == null) {
+                it.remove();
+                continue;
+            }
+            try {
+                JSONObject one = new JSONObject();
+                for (Map.Entry<Long, Long> u : e.getValue().entrySet()) {
+                    one.put(String.valueOf(u.getKey()), u.getValue().longValue());
+                }
+                all.put(e.getKey(), one);
+            } catch (Exception ignored) {
+                // Skip.
+            }
+        }
+        prefs.edit().putString("usage", all.toString()).apply();
+        usageDirty = false;
     }
 
     public synchronized void saveFollow() {

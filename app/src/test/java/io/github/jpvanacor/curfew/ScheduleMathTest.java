@@ -195,4 +195,67 @@ public class ScheduleMathTest {
         assertEquals("1 h 30 min", ScheduleMath.duration(90));
         assertEquals("45 min", ScheduleMath.duration(45));
     }
+
+    @Test
+    public void whatIsLeftOfAnAllowanceIsRoundedUpToTheMinute() {
+        assertEquals("20 min", ScheduleMath.left(20 * 60_000L));
+        assertEquals("20 min", ScheduleMath.left(19 * 60_000L + 1));
+        assertEquals("19 min", ScheduleMath.left(19 * 60_000L));
+        assertEquals("1 min", ScheduleMath.left(60_000L));
+        assertEquals("less than 1 min", ScheduleMath.left(59_999L));
+        assertEquals("less than 1 min", ScheduleMath.left(0));
+        assertEquals("1 h 30 min", ScheduleMath.left(90 * 60_000L));
+        assertEquals("2 h", ScheduleMath.left(119 * 60_000L + 500));
+    }
+
+    @Test
+    public void timesThatLeaveNoGapCoverTheWeek() {
+        List<Window> w = new ArrayList<>();
+        assertFalse(ScheduleMath.coversWeek(w));
+        // 24 hours every day.
+        w.add(new Window(ScheduleMath.ALL_DAYS, at(6, 0), at(6, 0)));
+        assertTrue(ScheduleMath.coversWeek(w));
+        // One day short.
+        w.set(0, new Window(ScheduleMath.ALL_DAYS & ~(1 << WED), at(6, 0), at(6, 0)));
+        assertFalse(ScheduleMath.coversWeek(w));
+        // One minute short every day.
+        w.set(0, new Window(ScheduleMath.ALL_DAYS, at(0, 0), at(23, 59)));
+        assertFalse(ScheduleMath.coversWeek(w));
+        // Day and night, back to back.
+        w.clear();
+        w.add(new Window(ScheduleMath.ALL_DAYS, at(7, 0), at(22, 0)));
+        w.add(new Window(ScheduleMath.ALL_DAYS, at(22, 0), at(7, 0)));
+        assertTrue(ScheduleMath.coversWeek(w));
+        w.set(1, new Window(ScheduleMath.ALL_DAYS, at(22, 1), at(7, 0)));
+        assertFalse(ScheduleMath.coversWeek(w));
+        // Sunday night wraps into Monday morning.
+        w.clear();
+        w.add(new Window(ScheduleMath.ALL_DAYS, at(9, 0), at(21, 0)));
+        w.add(new Window(ScheduleMath.ALL_DAYS & ~(1 << SUN), at(21, 0), at(9, 0)));
+        assertFalse(ScheduleMath.coversWeek(w));
+        w.add(new Window(1 << SUN, at(20, 0), at(9, 30)));
+        assertTrue(ScheduleMath.coversWeek(w));
+        // The ready-made schedules leave most of the week free.
+        for (String id : Presets.ids()) {
+            assertFalse(ScheduleMath.coversWeek(Presets.windows(id)));
+        }
+    }
+
+    @Test
+    public void onlyAScheduleOfYourOwnCanHaveAnAllowance() {
+        Schedule own = Schedule.newDefault(1);
+        assertFalse(own.limited());
+        own.limitMinutes = 20;
+        assertTrue(own.limited());
+        assertEquals(20 * 60_000L, own.limitMs());
+        assertEquals(20, own.copy().limitMinutes);
+        assertTrue(own.copy().limited());
+        for (String id : Presets.ids()) {
+            Schedule ready = new Schedule();
+            ready.id = id;
+            ready.windows = Presets.windows(id);
+            ready.limitMinutes = 20;
+            assertFalse(ready.limited());
+        }
+    }
 }

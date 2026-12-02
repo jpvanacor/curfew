@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Only lists what tests/screens/run.sh needs, so Maven can fetch it:
+     mvn -f tests/screens/pom.xml dependency:copy-dependencies -DoutputDirectory=<a folder>  -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>io.github.jpvanacor</groupId>
+  <artifactId>curfew-screens</artifactId>
+  <version>1</version>
+  <repositories>
+    <!-- Robolectric needs two small AndroidX libraries that live here. -->
+    <repository>
+      <id>google</id>
+      <url>https://dl.google.com/android/maven2/</url>
+    </repository>
+  </repositories>
+  <dependencies>
+    <dependency>
+      <groupId>org.robolectric</groupId>
+      <artifactId>robolectric</artifactId>
+      <version>4.18.1</version>
+    </dependency>
+    <dependency>
+      <groupId>junit</groupId>
+      <artifactId>junit</artifactId>
+      <version>4.13.2</version>
+    </dependency>
+  </dependencies>
+</project>

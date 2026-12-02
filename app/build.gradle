@@ -45,10 +45,18 @@ android {
     }
 
     testOptions {
-        unitTests.returnDefaultValues = true
+        unitTests {
+            returnDefaultValues = true
+            // ScreensTest runs the real screens and the watcher on Robolectric, which needs the app's resources.
+            includeAndroidResources = true
+            all {
+                maxHeapSize = '2g'
+            }
+        }
     }
 }
 
 dependencies {
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.18.1'
 }

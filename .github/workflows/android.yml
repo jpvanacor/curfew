@@ -31,7 +31,7 @@ jobs:
           java-version: 21
           cache: gradle
 
-      - name: Check the schedule rules
+      - name: Check the rules, the screens and the watcher
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon testDebugUnitTest

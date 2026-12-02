@@ -44,6 +44,25 @@ public final class ScheduleMath {
         return -1;
     }
 
+    /**
+     * The day the window running at this moment started: 0 for today, 1 for yesterday, or -1 if the window is not
+     * running. It runs exactly when remainingMinutes says so.
+     */
+    public static int startedDaysAgo(int days, int start, int end, int dayIndex, int minute) {
+        boolean today = (days & (1 << dayIndex)) != 0;
+        boolean yesterday = (days & (1 << ((dayIndex + 6) % 7))) != 0;
+        if (start < end) {
+            return (today && minute >= start && minute < end) ? 0 : -1;
+        }
+        if (today && minute >= start) {
+            return 0;
+        }
+        if (yesterday && minute < end) {
+            return 1;
+        }
+        return -1;
+    }
+
     /** Minutes left in the running time that ends last, or -1 if none of the times is running. */
     public static int remainingMinutes(List<Window> windows, int dayIndex, int minute) {
         int best = -1;
@@ -69,6 +88,37 @@ public final class ScheduleMath {
             return m + " min";
         }
         return m == 0 ? h + " h" : h + " h " + m + " min";
+    }
+
+    /** What is left of an allowance, in words: "8 min", rounded up to the minute, or "less than 1 min". */
+    public static String left(long leftMs) {
+        if (leftMs < 60_000) {
+            return "less than 1 min";
+        }
+        return duration((int) ((leftMs + 59_999) / 60_000));
+    }
+
+    /** True if the times leave no minute of the week free: such a schedule is always running. */
+    public static boolean coversWeek(List<Window> windows) {
+        boolean[] covered = new boolean[7 * MINUTES_PER_DAY];
+        for (Window w : windows) {
+            int length = durationMinutes(w.start, w.end);
+            for (int d = 0; d < 7; d++) {
+                if ((w.days & (1 << d)) == 0) {
+                    continue;
+                }
+                int from = d * MINUTES_PER_DAY + w.start;
+                for (int i = 0; i < length; i++) {
+                    covered[(from + i) % covered.length] = true;
+                }
+            }
+        }
+        for (boolean c : covered) {
+            if (!c) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static String dayShort(int dayIndex) {

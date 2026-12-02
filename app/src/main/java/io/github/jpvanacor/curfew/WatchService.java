@@ -1,5 +1,6 @@
 package io.github.jpvanacor.curfew;
 
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -33,7 +34,8 @@ import java.util.List;
 /**
  * Runs in the background with a small notification. While a schedule runs, it checks which app is open
  * (Usage access) about twice a second. When that app is blocked, it covers it and goes to the home screen
- * (Display over other apps). Curfew has no Accessibility access, so banking apps don't take it for a
+ * (Display over other apps). While a schedule with an allowance is in one of its times, the same looks count the
+ * time its apps are in front. Curfew has no Accessibility access, so banking apps don't take it for a
  * remote-control scam app.
  */
 public class WatchService extends Service {
@@ -45,6 +47,8 @@ public class WatchService extends Service {
     private static final long HOME_DELAY_MS = 700;
     private static final long HOME_RETRY_MS = 3_000;
     private static final long LOOK_BACK_MS = 6L * 60 * 60 * 1000;
+    /** What was used of an allowance is written at most this often while it is being counted. */
+    private static final long USAGE_SAVE_MS = 15_000;
     private static final int COVER_COLOR = 0xF2101418;
 
     private static volatile WatchService instance;
@@ -52,7 +56,12 @@ public class WatchService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private UsageStatsManager usage;
     private WindowManager windowManager;
+    private KeyguardManager keyguard;
     private boolean screenOn = true;
+
+    /** Allowances: turns the looks into time spent, and when that was last written. */
+    private final Ticker ticker = new Ticker();
+    private long usageSavedAt;
 
     /** The app that came to the front last, from the usage events. */
     private String foreground;
@@ -121,6 +130,7 @@ public class WatchService extends Service {
         instance = this;
         usage = (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
         windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        keyguard = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         screenOn = pm == null || pm.isInteractive();
         IntentFilter filter = new IntentFilter();
@@ -151,6 +161,7 @@ public class WatchService extends Service {
         }
         handler.removeCallbacksAndMessages(null);
         hideCover();
+        saveUsage(true);
         try {
             unregisterReceiver(systemEvents);
         } catch (Exception ignored) {
@@ -173,14 +184,17 @@ public class WatchService extends Service {
     private long check() {
         if (!Permissions.ready(this)) {
             hideCover();
+            ticker.pause();
             updateNotice("Blocking is off: open Curfew to allow its permissions");
             return SLOW_MS;
         }
-        List<Engine.Active> active = Engine.active(this);
-        updateNotice(active.isEmpty() ? "No block running"
-                : "Running: " + names(active) + " until " + Ui.when(this, Engine.latestEnd(active)));
-        if (!screenOn || active.isEmpty()) {
+        Engine.Look look = Engine.look(this);
+        List<Engine.Active> active = look.active;
+        updateNotice(status(look));
+        if (!screenOn || (active.isEmpty() && look.metered.isEmpty())) {
             hideCover();
+            ticker.pause();
+            saveUsage(true);
             return SLOW_MS;
         }
         updateForeground();
@@ -200,13 +214,57 @@ public class WatchService extends Service {
         } else if (cover != null && SystemClock.uptimeMillis() - coverShownAt >= MIN_SHOW_MS) {
             hideCover();
         }
+        // An allowance: its apps are timed while one is in front and free, with the screen on and the phone unlocked.
+        boolean timed = reason == null && Engine.timed(this, look.metered, pkg) && !phoneLocked();
+        long spent = ticker.step(SystemClock.elapsedRealtime(), timed);
+        if (spent > 0 && Engine.count(this, look.metered, pkg, spent)) {
+            // An allowance just ran out: keep that, and look again at once so the app is covered.
+            saveUsage(true);
+            return 0;
+        }
+        saveUsage(false);
         return FAST_MS;
+    }
+
+    private boolean phoneLocked() {
+        try {
+            return keyguard != null && keyguard.isKeyguardLocked();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Writes what was used of the allowances, if it changed: now, or only when it was not written for a while. */
+    private void saveUsage(boolean now) {
+        Store st = Store.get(this);
+        if (!st.usageDirty()) {
+            return;
+        }
+        long t = SystemClock.elapsedRealtime();
+        if (now || t - usageSavedAt >= USAGE_SAVE_MS) {
+            st.saveUsage(Engine.now().toLocalDate().toEpochDay());
+            usageSavedAt = t;
+        }
+    }
+
+    /** The notification's line: what is blocking, and what is left of the allowances being counted. */
+    private String status(Engine.Look look) {
+        StringBuilder sb = new StringBuilder();
+        if (!look.active.isEmpty()) {
+            sb.append("Running: ").append(names(look.active)).append(" until ")
+                    .append(Ui.when(this, Engine.latestEnd(look.active)));
+        }
+        for (Engine.Metered m : look.metered) {
+            sb.append(sb.length() > 0 ? " · " : "").append(m.schedule.name).append(": ")
+                    .append(ScheduleMath.left(m.leftMs)).append(" left");
+        }
+        return sb.length() == 0 ? "No block running" : sb.toString();
     }
 
     /** Reads the usage events since the last look and keeps the app that came to the front last. */
     @SuppressWarnings("deprecation")
     private void updateForeground() {
-        long now = System.currentTimeMillis();
+        long now = Engine.wallNow();
         if (queriedUntil > now + 1000) {
             // The clock went back.
             queriedUntil = 0;
@@ -278,6 +336,9 @@ public class WatchService extends Service {
 
         TextView body = Ui.body(ui, guard
                 ? "Strict mode is on. Settings and the app installer stay locked until " + time + "."
+                : reason.schedule.limited()
+                ? "This time's allowance (" + ScheduleMath.duration(reason.schedule.limitMinutes) + ") is used up. "
+                + "Free again at " + time + "."
                 : "Free again at " + time + ".");
         body.setGravity(Gravity.CENTER);
         root.addView(body, Ui.fullWidth(ui, 0, 4));
