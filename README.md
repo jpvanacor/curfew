@@ -24,15 +24,17 @@ Curfew shows "Blocking is on" and keeps a small notification while it works.
 
 ## Ready-made from Orders
 
-Built from the Orders of the Day routine (version 27, November 2026), with the goal wake times (06:45 on weekdays, 07:30 on weekends) and Wednesday at the office:
+Built from the Orders of the Day routine (version 44, December 2026), with the goal wake times (06:45 on weekdays, 07:30 on weekends) and Wednesday at the office. The office day has no gym: its study is at home, from breakfast to 08:30.
 
 | Schedule | Blocks | When |
 | --- | --- | --- |
-| Study | The whole phone, except Orders | Mon, Tue, Thu, Fri 08:45 - 10:00 · Wed 08:45 - 09:00 · Mon, Tue, Thu 20:20 - 20:50 · Sat, Sun 08:10 - 10:55 · Sat 16:00 - 17:30 |
+| Study | The whole phone, except Orders | Mon, Tue, Thu, Fri 08:45 - 10:00 · Wed 07:25 - 08:30 · Mon, Tue, Thu 20:20 - 20:50 · Sat, Sun 08:10 - 10:55 · Sat 16:00 - 17:30 |
 | Screens off | The whole phone, except Orders | Sun to Thu 22:15 - 06:45 · Fri, Sat 23:15 - 07:30 |
 | Work | Social, video and game apps found on the phone (WhatsApp, Telegram and SMS stay open) | Mon to Fri 10:00 - 11:50 and 13:00 - 19:00 |
 
 Add them in the app under "Ready-made from Orders", then tap one to change anything.
+
+A Study schedule added before the routine changed (Wednesday was 08:45 - 09:00) gets the new Wednesday time by itself when Curfew starts, as long as it still has exactly the times it came with. One whose times you changed is left as it is.
 
 ## Follow Orders
 

@@ -14,8 +14,8 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * Ready-made schedules taken from the Orders of the Day routine (version 27, November 2026):
- * normal days, Wednesday at the office, the goal wake times (06:45 on weekdays, 07:30 on weekends).
+ * Ready-made schedules taken from the Orders of the Day routine (version 44, December 2026):
+ * normal days, Wednesday at the office with no gym, the goal wake times (06:45 on weekdays, 07:30 on weekends).
  * With Follow Orders on, these three run at the hours Orders sends for each day (OrdersLink), and the times here are
  * what they fall back on.
  */
@@ -112,8 +112,9 @@ final class Presets {
         switch (id) {
             case STUDY:
                 w.add(new Window(days(MON, TUE, THU, FRI), at(8, 45), at(10, 0)));
-                // Wednesday is the office day: 15 minutes of study, then the commute with Anki or an audio class.
-                w.add(new Window(days(WED), at(8, 45), at(9, 0)));
+                // Wednesday is the office day, with no gym: study at home after breakfast, then the shower and the
+                // commute (Anki or an audio class on the way, with the phone free).
+                w.add(new Window(days(WED), at(7, 25), at(8, 30)));
                 w.add(new Window(days(MON, TUE, THU), at(20, 20), at(20, 50)));
                 w.add(new Window(days(SAT, SUN), at(8, 10), at(10, 55)));
                 w.add(new Window(days(SAT), at(16, 0), at(17, 30)));
@@ -128,6 +129,41 @@ final class Presets {
                 break;
         }
         return w;
+    }
+
+    /**
+     * The times a ready-made schedule came with before the routine changed, or null if its times never changed.
+     * Orders 44 took the gym out of the office day, so Wednesday's study moved from 08:45 - 09:00 to 07:25 - 08:30.
+     */
+    static List<Window> windowsBefore(String id) {
+        if (!STUDY.equals(id)) {
+            return null;
+        }
+        List<Window> w = new ArrayList<>();
+        w.add(new Window(days(MON, TUE, THU, FRI), at(8, 45), at(10, 0)));
+        w.add(new Window(days(WED), at(8, 45), at(9, 0)));
+        w.add(new Window(days(MON, TUE, THU), at(20, 20), at(20, 50)));
+        w.add(new Window(days(SAT, SUN), at(8, 10), at(10, 55)));
+        w.add(new Window(days(SAT), at(16, 0), at(17, 30)));
+        return w;
+    }
+
+    /**
+     * The routine's new times for a ready-made schedule that still has exactly the times it came with, otherwise
+     * null: a schedule whose times were changed by hand is left alone.
+     */
+    static List<Window> refreshed(String id, List<Window> current) {
+        List<Window> before = windowsBefore(id);
+        return before != null && current != null && key(before).equals(key(current)) ? windows(id) : null;
+    }
+
+    /** The same times in any order give the same key. */
+    private static String key(List<Window> windows) {
+        Set<String> parts = new TreeSet<>();
+        for (Window w : windows) {
+            parts.add(w.days + ":" + w.start + ":" + w.end);
+        }
+        return windows.size() + "/" + parts;
     }
 
     static Schedule build(Context context, String id) {

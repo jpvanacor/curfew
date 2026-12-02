@@ -258,11 +258,70 @@ public final class FollowSim {
         };
     }
 
+    /** The Study schedule as it is kept on the phone: its times, in order. */
+    private static String studyTimes() {
+        StringBuilder sb = new StringBuilder();
+        for (Window w : Store.get(ctx).find(STUDY).windows) {
+            sb.append(sb.length() > 0 ? " | " : "").append(w.label());
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Orders 44 took the gym out of the office day: Wednesday's study moved from 08:45 - 09:00 to 07:25 - 08:30.
+     * A Study schedule added before that gets the new time when Curfew starts, unless its times were changed by hand.
+     */
+    private static void anInstallFromBeforeTheRoutineChanged() throws Exception {
+        System.out.println("A Study schedule added before the office day lost its gym");
+        // Wednesday 07:40, Follow Orders off: the fixed weekly times count.
+        Store st = freshPhone(at(1, 7, 40));
+        st.find(STUDY).windows = Presets.windowsBefore(STUDY);
+        st.saveSchedules();
+        running("", "Wednesday 07:40 with the times it came with: study was 08:45 - 09:00, so nothing runs");
+        restart();
+        st = Store.get(ctx);
+        ok(studyTimes().contains("Wed  07:25 - 08:30") && !studyTimes().contains("Wed  08:45"), "after the update it has the new Wednesday: " + studyTimes());
+        running("Study until 08:30", "Wednesday 07:40: study runs");
+        String kept = ((FakePrefs) ctx.getSharedPreferences("curfew", 0)).getString("schedules", "");
+        ok(kept.contains("\"start\":445") && !kept.contains("\"end\":540"), "the new times were saved");
+        restart();
+        Store.get(ctx);
+        same(kept, ((FakePrefs) ctx.getSharedPreferences("curfew", 0)).getString("schedules", ""), "and the next start changes nothing");
+        ok(Store.get(ctx).schedules.size() == 4 && Store.get(ctx).find("own-1").windows.size() == 1, "the other schedules are as they were");
+        time(1, 8, 50);
+        running("", "Wednesday 08:50: free to get ready and leave");
+
+        // The same install, but its times were changed by hand: left alone.
+        st = freshPhone(at(1, 7, 40));
+        List<Window> edited = Presets.windowsBefore(STUDY);
+        edited.get(2).end = 21 * 60;
+        st.find(STUDY).windows = edited;
+        st.saveSchedules();
+        restart();
+        ok(studyTimes().contains("Wed  08:45 - 09:00") && studyTimes().contains("20:20 - 21:00"), "a Study schedule changed by hand keeps its times: " + studyTimes());
+        running("", "Wednesday 07:40: nothing runs");
+
+        // Follow Orders on: the fixed times are refreshed all the same, and Orders' hours are what counts.
+        st = freshPhone(at(1, 7, 40));
+        st.find(STUDY).windows = Presets.windowsBefore(STUDY);
+        st.follow = true;
+        st.saveFollow();
+        st.saveSchedules();
+        ordersSends(at(1, 6, 0), line("S", at(1, 7, 55), at(1, 8, 30)));
+        restart();
+        st = Store.get(ctx);
+        running("", "Wednesday 07:40, following Orders, alarm 30 minutes late: Orders' study starts at 07:55");
+        ok(studyTimes().contains("Wed  07:25 - 08:30"), "the fallback times are the new ones");
+        time(1, 8, 0);
+        running("Study until 08:30, Mornings until 08:30", "Wednesday 08:00: study by Orders' hours (and the user's own 08:00 schedule)");
+    }
+
     public static void main(String[] args) throws Exception {
         Engine.clockOverride = CLOCK;
         withoutStrictMode();
         strictDay();
         clockChangedDuringAStrictBlock();
+        anInstallFromBeforeTheRoutineChanged();
         if (!Handler.POSTED.isEmpty()) {
             fails++;
             System.out.println("  FAIL something was left waiting for the main thread");

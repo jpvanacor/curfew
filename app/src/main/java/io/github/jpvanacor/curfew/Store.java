@@ -55,6 +55,18 @@ public final class Store {
         } catch (Exception ignored) {
             // A broken list starts empty rather than crashing the blocker.
         }
+        // The routine changed: a ready-made schedule that still has the times it came with gets the new ones.
+        boolean refreshed = false;
+        for (Schedule s : schedules) {
+            List<Window> next = Presets.refreshed(s.id, s.windows);
+            if (next != null) {
+                s.windows = next;
+                refreshed = true;
+            }
+        }
+        if (refreshed) {
+            saveSchedules();
+        }
         strict = prefs.getBoolean("strict", false);
         locks.clear();
         try {
