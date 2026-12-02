@@ -9,6 +9,7 @@ import android.os.Looper;
 
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -36,7 +37,10 @@ final class OrdersSync {
      */
     private static boolean settled;
     private static String parsedFrom;
-    private static Map<String, List<OrdersLink.Span>> parsed;
+    /** What Orders sent, per ready-made schedule: firm, the stretches strict mode holds; soft, the user's picks; all, both. */
+    private static Map<String, List<OrdersLink.Span>> firm;
+    private static Map<String, List<OrdersLink.Span>> soft;
+    private static Map<String, List<OrdersLink.Span>> all;
     private static Runnable listener;
 
     private OrdersSync() {
@@ -117,27 +121,70 @@ final class OrdersSync {
         return OrdersLink.fresh(st.ordersAt, wallNow);
     }
 
-    /** The hours a ready-made schedule runs on: Orders' while they are fresh, otherwise its fixed weekly times. */
+    private static void parse(Store st) {
+        if (all != null && st.ordersData.equals(parsedFrom)) {
+            return;
+        }
+        firm = OrdersLink.parse(st.ordersData);
+        soft = OrdersLink.parseSoft(st.ordersData);
+        all = new HashMap<>();
+        for (String id : Presets.ids()) {
+            List<OrdersLink.Span> both = new ArrayList<>(of(firm, id));
+            both.addAll(of(soft, id));
+            all.put(id, OrdersLink.merge(both));
+        }
+        parsedFrom = st.ordersData;
+    }
+
+    private static List<OrdersLink.Span> of(Map<String, List<OrdersLink.Span>> map, String id) {
+        List<OrdersLink.Span> spans = map.get(id);
+        return spans != null ? spans : new ArrayList<>();
+    }
+
+    /**
+     * The hours a ready-made schedule blocks during: Orders' while they are fresh (firm and soft alike), otherwise
+     * its fixed weekly times.
+     */
     static List<OrdersLink.Span> source(Store st, Schedule s, ZonedDateTime now, long wallNow) {
         if (hasOrders(st, wallNow)) {
-            if (parsed == null || !st.ordersData.equals(parsedFrom)) {
-                parsed = OrdersLink.parse(st.ordersData);
-                parsedFrom = st.ordersData;
-            }
-            List<OrdersLink.Span> spans = parsed.get(s.id);
-            return spans != null ? spans : new ArrayList<>();
+            parse(st);
+            return of(all, s.id);
         }
         return OrdersLink.weekly(s.windows, now);
     }
 
-    /** Today's hours for each ready-made schedule that is in the list and switched on (OrdersLink.accept). */
+    /**
+     * The hours strict mode holds: the same without Orders' soft stretches, which are the user's pick in Orders
+     * until they end. The fixed weekly times are all firm.
+     */
+    static List<OrdersLink.Span> firm(Store st, Schedule s, ZonedDateTime now, long wallNow) {
+        if (hasOrders(st, wallNow)) {
+            parse(st);
+            return of(firm, s.id);
+        }
+        return OrdersLink.weekly(s.windows, now);
+    }
+
+    /** What is left today of Orders' soft stretches for this schedule: shown, never promised. */
+    static List<OrdersLink.Span> softToday(Store st, Schedule s, ZonedDateTime now, long wallNow) {
+        if (!hasOrders(st, wallNow)) {
+            return new ArrayList<>();
+        }
+        parse(st);
+        return OrdersLink.today(of(soft, s.id), wallNow, OrdersLink.midnight(now));
+    }
+
+    /**
+     * Today's firm hours for each ready-made schedule that is in the list and switched on (OrdersLink.accept).
+     * Soft stretches are never promised.
+     */
     private static void promise(Store st, ZonedDateTime now, long wallNow) {
         long midnight = OrdersLink.midnight(now);
         boolean changed = false;
         for (String id : Presets.ids()) {
             Schedule s = st.find(id);
             List<OrdersLink.Span> next = s != null && s.enabled
-                    ? OrdersLink.accept(st.promised.get(id), source(st, s, now, wallNow), wallNow, midnight, st.strict)
+                    ? OrdersLink.accept(st.promised.get(id), firm(st, s, now, wallNow), wallNow, midnight, st.strict)
                     : new ArrayList<>();
             if (!OrdersLink.write(next).equals(OrdersLink.write(st.promised.get(id)))) {
                 st.promised.put(id, next);

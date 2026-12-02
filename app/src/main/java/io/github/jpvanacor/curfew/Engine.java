@@ -95,10 +95,17 @@ public final class Engine {
     public static final class Active {
         public final Schedule schedule;
         public final long endsAt;
+        /**
+         * Strict mode: until when this block is held, meaning it can't be edited, turned off or called off, and
+         * Settings stays locked. 0 when it is not held: strict mode is off, or the block is running only on a stretch
+         * that Orders marks as the user's pick.
+         */
+        public final long heldUntil;
 
-        Active(Schedule schedule, long endsAt) {
+        Active(Schedule schedule, long endsAt, long heldUntil) {
             this.schedule = schedule;
             this.endsAt = endsAt;
+            this.heldUntil = heldUntil;
         }
     }
 
@@ -115,14 +122,17 @@ public final class Engine {
         List<Active> out = new ArrayList<>();
         for (Schedule s : st.schedules) {
             long end = s.enabled ? endOf(st, s, now, minuteStart, wallNow) : -1;
+            long held = 0;
             if (st.strict) {
+                held = s.enabled ? firmEndOf(st, s, now, minuteStart, wallNow) : -1;
                 Long until = st.locks.get(s.id);
                 if (until != null && until > elapsed) {
-                    end = Math.max(end, wallNow + (until - elapsed));
+                    held = Math.max(held, wallNow + (until - elapsed));
                 }
+                end = Math.max(end, held);
             }
             if (end > wallNow) {
-                out.add(new Active(s, end));
+                out.add(new Active(s, end, held > wallNow ? held : 0));
             }
         }
         return out;
@@ -130,8 +140,8 @@ public final class Engine {
 
     /**
      * When this schedule's running block ends (wall clock, epoch milliseconds), or -1 if it is not running.
-     * A ready-made schedule that follows Orders runs on the hours Orders sent, or on its fixed weekly times while
-     * there are none; in strict mode also on what was promised for today (OrdersLink has the rules).
+     * A ready-made schedule that follows Orders runs on the hours Orders sent (firm and soft), or on its fixed weekly
+     * times while there are none; in strict mode also on what was promised for today (OrdersLink has the rules).
      * Ignores the enabled switch.
      */
     static long endOf(Store st, Schedule s, ZonedDateTime now, ZonedDateTime minuteStart, long wallNow) {
@@ -140,6 +150,17 @@ public final class Engine {
         }
         int rem = s.remainingMinutes(now);
         return rem >= 0 ? minuteStart.plusMinutes(rem).toInstant().toEpochMilli() : -1;
+    }
+
+    /**
+     * When the part of this schedule's running block that strict mode holds ends, or -1 if none is running.
+     * The same as endOf, without the stretches Orders marks as the user's pick.
+     */
+    static long firmEndOf(Store st, Schedule s, ZonedDateTime now, ZonedDateTime minuteStart, long wallNow) {
+        if (st.follow && Presets.isPreset(s.id)) {
+            return OrdersLink.endOf(OrdersSync.firm(st, s, now, wallNow), st.promised.get(s.id), wallNow, st.strict);
+        }
+        return endOf(st, s, now, minuteStart, wallNow);
     }
 
     /**
@@ -168,7 +189,7 @@ public final class Engine {
             if (!s.enabled) {
                 continue;
             }
-            long endWall = endOf(st, s, now, minuteStart, wallNow);
+            long endWall = firmEndOf(st, s, now, minuteStart, wallNow);
             if (endWall < 0) {
                 continue;
             }
@@ -207,6 +228,26 @@ public final class Engine {
         return end;
     }
 
+    /** Until when strict mode holds anything that is running now, or 0 if nothing is held. */
+    public static long heldUntil(List<Active> active) {
+        long end = 0;
+        for (Active a : active) {
+            end = Math.max(end, a.heldUntil);
+        }
+        return end;
+    }
+
+    /** The held schedule that is held the longest, or null. */
+    public static Active latestHeld(List<Active> active) {
+        Active best = null;
+        for (Active a : active) {
+            if (a.heldUntil > 0 && (best == null || a.heldUntil > best.heldUntil)) {
+                best = a;
+            }
+        }
+        return best;
+    }
+
     /** The running schedule that ends last, or null. */
     public static Active latest(List<Active> active) {
         Active best = null;
@@ -227,9 +268,10 @@ public final class Engine {
         return null;
     }
 
-    /** True if strict mode is on and this schedule is running, so it cannot be changed. */
+    /** True if strict mode holds this schedule now, so it cannot be changed. */
     public static boolean isLocked(Context context, String id) {
-        return Store.get(context).strict && find(active(context), id) != null;
+        Active a = find(active(context), id);
+        return a != null && a.heldUntil > 0;
     }
 
     /** The running schedule that blocks this app and ends last, or null if the app is free. */

@@ -187,9 +187,13 @@ public class WatchService extends Service {
         String pkg = foreground;
         Engine.Active reason = Engine.blocking(this, active, pkg);
         boolean guard = false;
-        if (reason == null && pkg != null && Store.get(this).strict && Engine.GUARDED.contains(pkg)) {
-            reason = Engine.latest(active);
-            guard = true;
+        if (reason == null && pkg != null && Engine.GUARDED.contains(pkg)) {
+            // Strict mode: Settings and the app installer are locked while a block is held.
+            Engine.Active held = Engine.latestHeld(active);
+            if (held != null) {
+                reason = held;
+                guard = true;
+            }
         }
         if (reason != null) {
             showCover(pkg, reason, guard);
@@ -266,7 +270,7 @@ public class WatchService extends Service {
         LinearLayout root = Ui.column(ui, 32);
         root.setGravity(Gravity.CENTER);
         root.setBackgroundColor(COVER_COLOR);
-        String time = Ui.when(this, reason.endsAt);
+        String time = Ui.when(this, guard ? reason.heldUntil : reason.endsAt);
 
         TextView title = Ui.title(ui, appName(pkg) + (guard ? " is locked" : " is blocked"));
         title.setGravity(Gravity.CENTER);

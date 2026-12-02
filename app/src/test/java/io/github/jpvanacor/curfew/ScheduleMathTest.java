@@ -91,10 +91,9 @@ public class ScheduleMathTest {
     public void readyMadeBlocksFollowTheOrdersRoutine() {
         List<Window> study = Presets.windows(Presets.STUDY);
         assertEquals(75, ScheduleMath.remainingMinutes(study, MON, at(8, 45)));
-        // Wednesday at the office, no gym: study at home from 07:25 to 08:30, nothing after it.
-        assertEquals(65, ScheduleMath.remainingMinutes(study, WED, at(7, 25)));
-        assertEquals(1, ScheduleMath.remainingMinutes(study, WED, at(8, 29)));
-        assertEquals(-1, ScheduleMath.remainingMinutes(study, WED, at(8, 30)));
+        // Wednesday at the office: the morning is study or the gym, as picked that day, so no fixed time stands for it.
+        assertEquals(-1, ScheduleMath.remainingMinutes(study, WED, at(7, 25)));
+        assertEquals(-1, ScheduleMath.remainingMinutes(study, WED, at(8, 0)));
         assertEquals(-1, ScheduleMath.remainingMinutes(study, WED, at(8, 45)));
         assertEquals(-1, ScheduleMath.remainingMinutes(study, MON, at(7, 25)));
         assertEquals(-1, ScheduleMath.remainingMinutes(study, WED, at(9, 30)));
@@ -123,45 +122,58 @@ public class ScheduleMathTest {
 
     @Test
     public void aReadyMadeScheduleLeftAsItCameGetsTheNewTimes() {
-        // Study as it came before Orders 44: Wednesday 08:45 - 09:00.
-        List<Window> before = Presets.windowsBefore(Presets.STUDY);
-        assertEquals(15, ScheduleMath.remainingMinutes(before, WED, at(8, 45)));
-        assertEquals(-1, ScheduleMath.remainingMinutes(before, WED, at(7, 25)));
-        List<Window> now = Presets.refreshed(Presets.STUDY, before);
-        assertEquals(5, now.size());
-        assertEquals(65, ScheduleMath.remainingMinutes(now, WED, at(7, 25)));
-        assertEquals(-1, ScheduleMath.remainingMinutes(now, WED, at(8, 45)));
-        assertEquals(75, ScheduleMath.remainingMinutes(now, MON, at(8, 45)));
-        // The same times in another order are still the times it came with.
-        List<Window> shuffled = new ArrayList<>(before);
-        shuffled.add(shuffled.remove(0));
-        assertEquals(5, Presets.refreshed(Presets.STUDY, shuffled).size());
+        // Study came with a Wednesday morning time twice: 08:45 - 09:00 first, then 07:25 - 08:30.
+        List<List<Window>> earlier = Presets.windowsBefore(Presets.STUDY);
+        assertEquals(2, earlier.size());
+        assertEquals(15, ScheduleMath.remainingMinutes(earlier.get(0), WED, at(8, 45)));
+        assertEquals(-1, ScheduleMath.remainingMinutes(earlier.get(0), WED, at(7, 25)));
+        assertEquals(65, ScheduleMath.remainingMinutes(earlier.get(1), WED, at(7, 25)));
+        assertEquals(-1, ScheduleMath.remainingMinutes(earlier.get(1), WED, at(8, 45)));
+        for (List<Window> before : earlier) {
+            // Left as it came: it gets today's times, with no Wednesday morning, and the rest as it was.
+            List<Window> now = Presets.refreshed(Presets.STUDY, before);
+            assertEquals(4, now.size());
+            for (int m = 0; m < 24 * 60; m += 5) {
+                assertEquals(-1, ScheduleMath.remainingMinutes(now, WED, m));
+            }
+            assertEquals(75, ScheduleMath.remainingMinutes(now, MON, at(8, 45)));
+            assertEquals(30, ScheduleMath.remainingMinutes(now, THU, at(20, 20)));
+            assertEquals(165, ScheduleMath.remainingMinutes(now, SUN, at(8, 10)));
+            // The same times in another order are still the times it came with.
+            List<Window> shuffled = new ArrayList<>(before);
+            shuffled.add(shuffled.remove(0));
+            assertEquals(4, Presets.refreshed(Presets.STUDY, shuffled).size());
+            // Today's times: nothing to do, now and every time after.
+            assertEquals(null, Presets.refreshed(Presets.STUDY, now));
 
-        // Already the new times: nothing to do, now and every time after.
+            // Changed by hand, in any way: left alone.
+            List<Window> edited = new ArrayList<>();
+            for (Window w : before) {
+                edited.add(w.copy());
+            }
+            edited.get(0).end = at(10, 30);
+            assertEquals(null, Presets.refreshed(Presets.STUDY, edited));
+            List<Window> fewer = new ArrayList<>(before);
+            fewer.remove(4);
+            assertEquals(null, Presets.refreshed(Presets.STUDY, fewer));
+            List<Window> more = new ArrayList<>(before);
+            more.add(new Window(1 << SUN, at(16, 0), at(17, 0)));
+            assertEquals(null, Presets.refreshed(Presets.STUDY, more));
+            List<Window> twice = new ArrayList<>(before);
+            twice.set(4, twice.get(3).copy());
+            assertEquals(null, Presets.refreshed(Presets.STUDY, twice));
+        }
         assertEquals(null, Presets.refreshed(Presets.STUDY, Presets.windows(Presets.STUDY)));
-        assertEquals(null, Presets.refreshed(Presets.STUDY, now));
-
-        // Changed by hand, in any way: left alone.
-        List<Window> edited = Presets.windowsBefore(Presets.STUDY);
-        edited.get(0).end = at(10, 30);
-        assertEquals(null, Presets.refreshed(Presets.STUDY, edited));
-        List<Window> fewer = Presets.windowsBefore(Presets.STUDY);
-        fewer.remove(4);
-        assertEquals(null, Presets.refreshed(Presets.STUDY, fewer));
-        List<Window> more = Presets.windowsBefore(Presets.STUDY);
-        more.add(new Window(1 << SUN, at(16, 0), at(17, 0)));
-        assertEquals(null, Presets.refreshed(Presets.STUDY, more));
-        List<Window> twice = Presets.windowsBefore(Presets.STUDY);
-        twice.set(4, twice.get(3).copy());
-        assertEquals(null, Presets.refreshed(Presets.STUDY, twice));
         assertEquals(null, Presets.refreshed(Presets.STUDY, new ArrayList<>()));
         assertEquals(null, Presets.refreshed(Presets.STUDY, null));
 
         // The other two never changed, and a schedule of the user's own is never touched.
-        assertEquals(null, Presets.windowsBefore(Presets.WORK));
+        assertTrue(Presets.windowsBefore(Presets.WORK).isEmpty());
+        assertTrue(Presets.windowsBefore(Presets.SCREENS_OFF).isEmpty());
         assertEquals(null, Presets.refreshed(Presets.WORK, Presets.windows(Presets.WORK)));
         assertEquals(null, Presets.refreshed(Presets.SCREENS_OFF, Presets.windows(Presets.SCREENS_OFF)));
-        assertEquals(null, Presets.refreshed("own-1", before));
+        assertEquals(null, Presets.refreshed("own-1", earlier.get(0)));
+        assertEquals(null, Presets.refreshed("own-1", earlier.get(1)));
     }
 
     @Test

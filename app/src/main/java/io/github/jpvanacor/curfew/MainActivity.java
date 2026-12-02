@@ -57,8 +57,8 @@ public class MainActivity extends Activity {
         final int keepScroll = scroll != null ? scroll.getScrollY() : 0;
         Store st = Store.get(this);
         List<Engine.Active> active = Engine.active(this);
-        boolean locked = st.strict && !active.isEmpty();
-        long lockEnd = Engine.latestEnd(active);
+        long lockEnd = Engine.heldUntil(active);
+        boolean locked = lockEnd > 0;
 
         scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
@@ -98,7 +98,8 @@ public class MainActivity extends Activity {
             root.addView(Ui.small(this, "No schedules yet. Add one below."));
         }
         for (Schedule s : st.schedules) {
-            root.addView(card(s, Engine.find(active, s.id), locked), Ui.fullWidth(this, 0, 10));
+            Engine.Active running = Engine.find(active, s.id);
+            root.addView(card(s, running, running != null && running.heldUntil > 0), Ui.fullWidth(this, 0, 10));
         }
 
         Button add = new Button(this);
@@ -210,7 +211,8 @@ public class MainActivity extends Activity {
             text += "\nNone of the three schedules is in your list yet: add one under \"Ready-made from Orders\".";
         }
         if (st.strict) {
-            text += "\nStrict mode: today's blocks can be added or get longer, never shorter. Shorter hours start the next day.";
+            text += "\nStrict mode: today's blocks can be added or get longer, never shorter. Shorter hours start the next "
+                    + "day. Only a block that is your pick in Orders (the office morning, study or the gym) is not held.";
         }
         return text;
     }
@@ -226,6 +228,11 @@ public class MainActivity extends Activity {
 
     /** What is left of today for a schedule that follows Orders: "now - 10:00, 20:20 - 20:50". */
     private String todayLabel(List<OrdersLink.Span> spans) {
+        String label = spansLabel(spans);
+        return label.isEmpty() ? "nothing more" : label;
+    }
+
+    private String spansLabel(List<OrdersLink.Span> spans) {
         long now = System.currentTimeMillis();
         StringBuilder sb = new StringBuilder();
         if (spans != null) {
@@ -239,7 +246,7 @@ public class MainActivity extends Activity {
                 sb.append(s.start <= now ? "now" : Ui.when(this, s.start)).append(" - ").append(Ui.when(this, s.end));
             }
         }
-        return sb.length() > 0 ? sb.toString() : "nothing more";
+        return sb.toString();
     }
 
     private View card(Schedule s, Engine.Active running, boolean strictLocked) {
@@ -262,6 +269,10 @@ public class MainActivity extends Activity {
         if (followed && OrdersSync.hasOrders(st, System.currentTimeMillis())) {
             // Its own weekly times are not in use: show the hours it runs on today.
             card.addView(Ui.small(this, "Today, from Orders: " + todayLabel(st.promised.get(s.id))));
+            String pick = spansLabel(OrdersSync.softToday(st, s, ZonedDateTime.now(), System.currentTimeMillis()));
+            if (!pick.isEmpty()) {
+                card.addView(Ui.small(this, "Your pick in Orders, not held: " + pick));
+            }
         } else {
             int shown = 0;
             for (Window w : s.windows) {
@@ -282,7 +293,7 @@ public class MainActivity extends Activity {
         card.addView(Ui.small(this, appsLabel(s)));
         if (running != null) {
             TextView r = Ui.small(this, "Running until " + Ui.when(this, running.endsAt)
-                    + (strictLocked ? " (locked)" : ""));
+                    + (strictLocked ? " (locked)" : st.strict ? " (not held: your pick in Orders)" : ""));
             r.setTextColor(Ui.GREEN);
             card.addView(r);
         }
@@ -345,7 +356,7 @@ public class MainActivity extends Activity {
         Schedule s = Presets.build(this, id);
         ZonedDateTime now = ZonedDateTime.now();
         long wallNow = System.currentTimeMillis();
-        long end = Engine.endOf(st, s, now, now.truncatedTo(ChronoUnit.MINUTES), wallNow);
+        long end = Engine.firmEndOf(st, s, now, now.truncatedTo(ChronoUnit.MINUTES), wallNow);
         if (st.strict && end > wallNow) {
             new AlertDialog.Builder(this)
                     .setTitle("This starts now")
@@ -384,9 +395,9 @@ public class MainActivity extends Activity {
             return;
         }
         if (!on) {
-            List<Engine.Active> active = Engine.active(this);
-            if (!active.isEmpty()) {
-                Ui.toast(this, "Strict mode stays on until " + Ui.when(this, Engine.latestEnd(active)) + ".");
+            long held = Engine.heldUntil(Engine.active(this));
+            if (held > 0) {
+                Ui.toast(this, "Strict mode stays on until " + Ui.when(this, held) + ".");
                 render();
                 return;
             }
@@ -422,7 +433,7 @@ public class MainActivity extends Activity {
             if (st.strict) {
                 for (Engine.Active a : Engine.active(this)) {
                     if (Presets.isPreset(a.schedule.id)) {
-                        end = Math.max(end, a.endsAt);
+                        end = Math.max(end, a.heldUntil);
                     }
                 }
             }
@@ -478,7 +489,7 @@ public class MainActivity extends Activity {
     private void openEditor(String id) {
         if (Engine.isLocked(this, id)) {
             Engine.Active a = Engine.find(Engine.active(this), id);
-            Ui.toast(this, "Locked by strict mode until " + (a != null ? Ui.when(this, a.endsAt) : "the block ends") + ".");
+            Ui.toast(this, "Locked by strict mode until " + (a != null ? Ui.when(this, a.heldUntil) : "the block ends") + ".");
             return;
         }
         startActivity(new Intent(this, ScheduleActivity.class).putExtra(ScheduleActivity.EXTRA_ID, id));

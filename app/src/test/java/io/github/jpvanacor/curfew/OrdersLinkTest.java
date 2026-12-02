@@ -68,6 +68,60 @@ public class OrdersLinkTest {
     }
 
     @Test
+    public void softStretchesAreReadApartFromTheFirmOnes() {
+        // Wednesday at the office: the morning study is the user's pick in Orders (it can still turn into the gym).
+        String data = String.join("\n",
+                line("S", at(0, 8, 45), at(0, 10, 0)),
+                line("s", at(1, 7, 25), at(1, 7, 50)),
+                line("s", at(1, 7, 50), at(1, 8, 30)),
+                line("W", at(1, 10, 0), at(1, 11, 50)),
+                line("S", at(2, 8, 45), at(2, 10, 0)),
+                line("s", at(3, 7, 0), at(5, 7, 0)),
+                "s|x|y",
+                line("w", at(1, 13, 0), at(1, 19, 0)),
+                line("n", at(1, 22, 15), at(2, 6, 45)));
+        Map<String, List<OrdersLink.Span>> firm = OrdersLink.parse(data);
+        Map<String, List<OrdersLink.Span>> soft = OrdersLink.parseSoft(data);
+        assertEquals(text(list(span(at(0, 8, 45), at(0, 10, 0)), span(at(2, 8, 45), at(2, 10, 0)))), text(firm.get(Presets.STUDY)));
+        assertEquals(text(list(span(at(1, 10, 0), at(1, 11, 50)))), text(firm.get(Presets.WORK)));
+        // The two soft lines that touch are one stretch; the one that claims two days is cut at 14 hours like any other.
+        assertEquals(text(list(span(at(1, 7, 25), at(1, 8, 30)), span(at(3, 7, 0), at(3, 21, 0)))), text(soft.get(Presets.STUDY)));
+        // Only study has soft stretches: a small w or n is not a kind.
+        assertTrue(soft.get(Presets.WORK).isEmpty());
+        assertTrue(soft.get(Presets.SCREENS_OFF).isEmpty());
+        assertTrue(firm.get(Presets.SCREENS_OFF).isEmpty());
+        for (String id : Presets.ids()) {
+            assertTrue(OrdersLink.parseSoft(null).get(id).isEmpty());
+            assertTrue(OrdersLink.parseSoft("").get(id).isEmpty());
+        }
+    }
+
+    /** A soft stretch blocks while Orders has it, in strict mode too, and is gone the moment Orders drops it. */
+    @Test
+    public void aSoftStretchIsBlockedButNeverHeld() {
+        long midnight = at(2, 0, 0);
+        List<OrdersLink.Span> firm = list(span(at(1, 10, 0), at(1, 11, 50)));
+        List<OrdersLink.Span> soft = list(span(at(1, 7, 25), at(1, 8, 30)));
+        List<OrdersLink.Span> all = new ArrayList<>(firm);
+        all.addAll(soft);
+        all = OrdersLink.merge(all);
+
+        // The day's promise is made from the firm stretches only.
+        List<OrdersLink.Span> promised = OrdersLink.accept(null, firm, at(1, 0, 1), midnight, true);
+        assertEquals(text(firm), text(promised));
+
+        // 07:30, strict mode: it blocks (the whole source says so), and nothing holds it (the firm part says nothing).
+        long now = at(1, 7, 30);
+        assertEquals(at(1, 8, 30), OrdersLink.endOf(all, promised, now, true));
+        assertEquals(-1, OrdersLink.endOf(firm, promised, now, true));
+        // The gym is picked in Orders: the soft stretch is gone from what Orders sends, and with it the block.
+        assertEquals(-1, OrdersLink.endOf(firm, OrdersLink.accept(promised, firm, now, midnight, true), now, true));
+        // The firm block later that day is held as always, also if Orders drops it.
+        now = at(1, 10, 30);
+        assertEquals(at(1, 11, 50), OrdersLink.endOf(new ArrayList<>(), OrdersLink.accept(promised, new ArrayList<>(), now, midnight, true), now, true));
+    }
+
+    @Test
     public void linesThatMakeNoSenseAreSkipped() {
         String data = String.join("\n",
                 "",

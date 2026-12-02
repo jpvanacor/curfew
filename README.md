@@ -24,17 +24,17 @@ Curfew shows "Blocking is on" and keeps a small notification while it works.
 
 ## Ready-made from Orders
 
-Built from the Orders of the Day routine (version 44, December 2026), with the goal wake times (06:45 on weekdays, 07:30 on weekends) and Wednesday at the office. The office day has no gym: its study is at home, from breakfast to 08:30.
+Built from the Orders of the Day routine (version 45, December 2026), with the goal wake times (06:45 on weekdays, 07:30 on weekends) and Wednesday at the office. The office morning has no fixed time here: in Orders it is study or the gym, as you pick that day, so only Follow Orders can block it.
 
 | Schedule | Blocks | When |
 | --- | --- | --- |
-| Study | The whole phone, except Orders | Mon, Tue, Thu, Fri 08:45 - 10:00 · Wed 07:25 - 08:30 · Mon, Tue, Thu 20:20 - 20:50 · Sat, Sun 08:10 - 10:55 · Sat 16:00 - 17:30 |
+| Study | The whole phone, except Orders | Mon, Tue, Thu, Fri 08:45 - 10:00 · Mon, Tue, Thu 20:20 - 20:50 · Sat, Sun 08:10 - 10:55 · Sat 16:00 - 17:30 |
 | Screens off | The whole phone, except Orders | Sun to Thu 22:15 - 06:45 · Fri, Sat 23:15 - 07:30 |
 | Work | Social, video and game apps found on the phone (WhatsApp, Telegram and SMS stay open) | Mon to Fri 10:00 - 11:50 and 13:00 - 19:00 |
 
 Add them in the app under "Ready-made from Orders", then tap one to change anything.
 
-A Study schedule added before the routine changed (Wednesday was 08:45 - 09:00) gets the new Wednesday time by itself when Curfew starts, as long as it still has exactly the times it came with. One whose times you changed is left as it is.
+A Study schedule added while it still came with a Wednesday morning time (08:45 - 09:00 at first, 07:25 - 08:30 for one version) loses that time by itself when Curfew starts, as long as it still has exactly the times it came with. One whose times you changed is left as it is.
 
 ## Follow Orders
 
@@ -46,13 +46,15 @@ With **Follow Orders** on, those three schedules stop using their fixed weekly t
 | Work | Orders' work blocks. |
 | Screens off | From Orders' wind-down to its alarm. |
 
-The wake ladder, the tuning, the work timer, days off, sick days, urgent days and one-off events move those hours from day to day, and Curfew moves with them. With nothing set in Orders, they are the fixed times of the table above.
+The wake ladder, the tuning, the work timer, days off, sick days, urgent days and one-off events move those hours from day to day, and Curfew moves with them. With nothing set in Orders, they are the fixed times of the table above, plus the office morning's study.
 
 - Orders tells Curfew each time its hours change. Curfew also asks when it starts, when it is opened and every six hours.
 - Curfew takes the hours only from the Orders app itself, cuts any block at 14 hours, and uses hours for six days. After six days without news from Orders (or without Orders on the phone), the fixed weekly times come back.
 - The schedule's own times, shown when you edit it, are only that fallback. Its name, its apps and its on/off switch work as before. Your other schedules are not touched.
 
 **With strict mode on**, a change made in Orders the same day can add a block or make one longer, never shorter: what was set for today stays. Shorter hours count from the next day. So a day marked off or sick that morning, an event added the same day, or a work timer that ends early do not free the phone that day. Made the day before, they do.
+
+**The one block strict mode does not hold** is the office morning (Orders 45 or later). There the block after breakfast is study unless you pick the gym in Orders, that morning. Orders sends that study as a soft block: Curfew blocks the phone during it, but does not lock it, and Settings stays open. Pick the gym in Orders, which is never blocked, and the phone is free at once for the workout. If a late alarm leaves no room for the gym, there is nothing to pick and that study is held like any other.
 
 Follow Orders can be switched off whenever no schedule that follows it is running in strict mode.
 

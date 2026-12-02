@@ -114,7 +114,9 @@ public final class FollowSim {
         field(OrdersSync.class, "pulledElapsed").setLong(null, -1);
         field(OrdersSync.class, "settled").setBoolean(null, false);
         field(OrdersSync.class, "parsedFrom").set(null, null);
-        field(OrdersSync.class, "parsed").set(null, null);
+        field(OrdersSync.class, "firm").set(null, null);
+        field(OrdersSync.class, "soft").set(null, null);
+        field(OrdersSync.class, "all").set(null, null);
         field(OrdersSync.class, "listener").set(null, null);
         Handler.POSTED.clear();
     }
@@ -268,52 +270,121 @@ public final class FollowSim {
     }
 
     /**
-     * Orders 44 took the gym out of the office day: Wednesday's study moved from 08:45 - 09:00 to 07:25 - 08:30.
-     * A Study schedule added before that gets the new time when Curfew starts, unless its times were changed by hand.
+     * The Study schedule once came with a Wednesday morning time: 08:45 - 09:00, then 07:25 - 08:30. Since Orders 45
+     * the office morning is the user's pick, so it comes with none. A schedule added before that loses its Wednesday
+     * morning when Curfew starts, unless its times were changed by hand.
      */
     private static void anInstallFromBeforeTheRoutineChanged() throws Exception {
-        System.out.println("A Study schedule added before the office day lost its gym");
-        // Wednesday 07:40, Follow Orders off: the fixed weekly times count.
-        Store st = freshPhone(at(1, 7, 40));
-        st.find(STUDY).windows = Presets.windowsBefore(STUDY);
-        st.saveSchedules();
-        running("", "Wednesday 07:40 with the times it came with: study was 08:45 - 09:00, so nothing runs");
-        restart();
-        st = Store.get(ctx);
-        ok(studyTimes().contains("Wed  07:25 - 08:30") && !studyTimes().contains("Wed  08:45"), "after the update it has the new Wednesday: " + studyTimes());
-        running("Study until 08:30", "Wednesday 07:40: study runs");
-        String kept = ((FakePrefs) ctx.getSharedPreferences("curfew", 0)).getString("schedules", "");
-        ok(kept.contains("\"start\":445") && !kept.contains("\"end\":540"), "the new times were saved");
-        restart();
-        Store.get(ctx);
-        same(kept, ((FakePrefs) ctx.getSharedPreferences("curfew", 0)).getString("schedules", ""), "and the next start changes nothing");
-        ok(Store.get(ctx).schedules.size() == 4 && Store.get(ctx).find("own-1").windows.size() == 1, "the other schedules are as they were");
-        time(1, 8, 50);
-        running("", "Wednesday 08:50: free to get ready and leave");
+        System.out.println("A Study schedule added when the office morning still had a fixed time");
+        String[] was = {"Wed  08:45 - 09:00", "Wed  07:25 - 08:30"};
+        long[] then = {at(1, 8, 50), at(1, 7, 40)};
+        for (int v = 0; v < 2; v++) {
+            // Wednesday, Follow Orders off: the fixed weekly times count.
+            Store st = freshPhone(then[v]);
+            st.find(STUDY).windows = Presets.windowsBefore(STUDY).get(v);
+            ok(studyTimes().contains(was[v]), "as it came then: " + studyTimes());
+            st.saveSchedules();
+            restart();
+            st = Store.get(ctx);
+            ok(!studyTimes().contains("Wed") && st.find(STUDY).windows.size() == 4, "after the update it has no Wednesday morning: " + studyTimes());
+            running("", "Wednesday " + when(then[v]) + ": nothing runs, the morning is free to be the gym");
+            String kept = ((FakePrefs) ctx.getSharedPreferences("curfew", 0)).getString("schedules", "");
+            ok(!kept.contains("\"days\":4,"), "the new times were saved");
+            restart();
+            Store.get(ctx);
+            same(kept, ((FakePrefs) ctx.getSharedPreferences("curfew", 0)).getString("schedules", ""), "and the next start changes nothing");
+            ok(Store.get(ctx).schedules.size() == 4 && Store.get(ctx).find("own-1").windows.size() == 1, "the other schedules are as they were");
 
-        // The same install, but its times were changed by hand: left alone.
-        st = freshPhone(at(1, 7, 40));
-        List<Window> edited = Presets.windowsBefore(STUDY);
-        edited.get(2).end = 21 * 60;
-        st.find(STUDY).windows = edited;
-        st.saveSchedules();
-        restart();
-        ok(studyTimes().contains("Wed  08:45 - 09:00") && studyTimes().contains("20:20 - 21:00"), "a Study schedule changed by hand keeps its times: " + studyTimes());
-        running("", "Wednesday 07:40: nothing runs");
+            // The same install, but its times were changed by hand: left alone.
+            st = freshPhone(then[v]);
+            List<Window> edited = Presets.windowsBefore(STUDY).get(v);
+            edited.get(2).end = 21 * 60;
+            st.find(STUDY).windows = edited;
+            st.saveSchedules();
+            restart();
+            ok(studyTimes().contains(was[v]) && studyTimes().contains("20:20 - 21:00"), "a Study schedule changed by hand keeps its times: " + studyTimes());
+            running("Study until " + (v == 0 ? "09:00" : "08:30"), "and still runs on Wednesday morning");
+        }
+    }
 
-        // Follow Orders on: the fixed times are refreshed all the same, and Orders' hours are what counts.
-        st = freshPhone(at(1, 7, 40));
-        st.find(STUDY).windows = Presets.windowsBefore(STUDY);
+    /**
+     * The office morning: study unless the gym is picked in Orders, which sends that study as a soft stretch.
+     * Curfew blocks during it, and strict mode never holds it.
+     */
+    private static void theOfficeMorningIsThePick() throws Exception {
+        System.out.println("Strict mode, and an office morning that is the user's pick");
+        Store st = freshPhone(at(1, 0, 0) + 30_000);
+        st.strict = true;
+        st.saveStrict();
         st.follow = true;
         st.saveFollow();
-        st.saveSchedules();
-        ordersSends(at(1, 6, 0), line("S", at(1, 7, 55), at(1, 8, 30)));
+        String[] study = {
+                line("N", at(0, 22, 15), at(1, 6, 45)),
+                line("s", at(1, 7, 25), at(1, 8, 30)),
+                line("W", at(1, 10, 0), at(1, 11, 50)),
+                line("W", at(1, 13, 0), at(1, 19, 0)),
+                line("N", at(1, 22, 15), at(2, 6, 45)),
+                line("S", at(2, 9, 0), at(2, 9, 30)),
+                line("s", at(2, 9, 30), at(2, 10, 0)),
+        };
+        List<String> without = new ArrayList<>(java.util.Arrays.asList(study));
+        without.remove(1);
+        String[] gym = without.toArray(new String[0]);
+
+        ordersSends(at(0, 21, 0), study);
+        running("Screens off until 06:45", "Wednesday 00:00: the night runs");
+        same("", promised(STUDY), "the soft study is not promised");
+        same(spans(at(1, 10, 0), at(1, 11, 50), at(1, 13, 0), at(1, 19, 0)), promised(WORK), "the day's work is");
+
+        time(1, 7, 30);
+        List<Engine.Active> active = look();
+        same("Study until 08:30", show(active), "07:30: study blocks the phone");
+        ok(Engine.heldUntil(active) == 0 && Engine.latestHeld(active) == null && !Engine.isLocked(ctx, STUDY) && !st.locks.containsKey(STUDY),
+                "but strict mode holds nothing: no lock, and Settings stays open");
+
+        // He goes to the gym after all, and picks it in Orders (which is never blocked).
+        time(1, 7, 40);
+        ordersSends(at(1, 7, 40), gym);
+        running("", "07:40, the gym picked in Orders: the phone is free at once, in strict mode");
+        same("", promised(STUDY), "nothing was left behind in the promise");
+        // And changes his mind once more.
+        time(1, 7, 50);
+        ordersSends(at(1, 7, 50), study);
+        active = look();
+        same("Study until 08:30", show(active), "07:50, back to study in Orders: blocked again");
+        ok(Engine.heldUntil(active) == 0, "still not held");
         restart();
         st = Store.get(ctx);
-        running("", "Wednesday 07:40, following Orders, alarm 30 minutes late: Orders' study starts at 07:55");
-        ok(studyTimes().contains("Wed  07:25 - 08:30"), "the fallback times are the new ones");
-        time(1, 8, 0);
-        running("Study until 08:30, Mornings until 08:30", "Wednesday 08:00: study by Orders' hours (and the user's own 08:00 schedule)");
+        running("Study until 08:30", "Curfew restarted: the same");
+        time(1, 8, 31);
+        running("", "08:31: over");
+
+        // The rest of the day is held as always.
+        time(1, 10, 30);
+        active = look();
+        same("Work until 11:50", show(active), "10:30: work");
+        ok(Engine.heldUntil(active) == at(1, 11, 50) && Engine.isLocked(ctx, WORK) && st.locks.containsKey(WORK), "held until 11:50");
+        ordersSends(at(1, 10, 31), line("N", at(1, 22, 15), at(2, 6, 45)));
+        running("Work until 11:50", "Orders drops today's work: it stays");
+
+        // Thursday: a firm half hour of study, then a soft one right after it.
+        ordersSends(at(1, 12, 0), study);
+        time(2, 9, 10);
+        active = look();
+        same("Study until 10:00", show(active), "Thursday 09:10: study runs to the end of both");
+        ok(Engine.heldUntil(active) == at(2, 9, 30) && Engine.isLocked(ctx, STUDY), "held to 09:30, the end of the firm part");
+        time(2, 9, 40);
+        active = look();
+        same("Study until 10:00", show(active), "09:40: the soft part runs");
+        ok(Engine.heldUntil(active) == 0 && !Engine.isLocked(ctx, STUDY), "and nothing is held any more");
+        ordersSends(at(2, 9, 41), line("N", at(2, 22, 15), at(3, 6, 45)));
+        running("", "Orders drops it: free");
+
+        // Without strict mode a soft stretch is like any other.
+        st.strict = false;
+        st.saveStrict();
+        ordersSends(at(2, 9, 45), line("s", at(2, 9, 30), at(2, 10, 0)));
+        running("Study until 10:00", "strict mode off: the soft stretch blocks all the same");
     }
 
     public static void main(String[] args) throws Exception {
@@ -322,6 +393,7 @@ public final class FollowSim {
         strictDay();
         clockChangedDuringAStrictBlock();
         anInstallFromBeforeTheRoutineChanged();
+        theOfficeMorningIsThePick();
         if (!Handler.POSTED.isEmpty()) {
             fails++;
             System.out.println("  FAIL something was left waiting for the main thread");

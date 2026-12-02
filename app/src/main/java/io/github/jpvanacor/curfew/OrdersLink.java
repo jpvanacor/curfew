@@ -15,6 +15,9 @@ import java.util.Map;
  *
  * Orders' data is one line per stretch of time: "S|start|end" (study), "W|start|end" (work),
  * "N|start|end" (wind-down to the alarm), with the times in epoch milliseconds.
+ * "s|start|end" is a soft stretch of study: one that is the user's pick in Orders and can still be called off there
+ * (the office morning, which is study unless the gym is picked). Curfew blocks during it, but strict mode never holds
+ * it: it is not promised and not locked, so picking the gym in Orders frees the phone at once.
  *
  * No Android classes here, so the unit tests run on the JVM.
  */
@@ -53,8 +56,25 @@ final class OrdersLink {
         }
     }
 
-    /** Orders' data as stretches per ready-made schedule, joined and in order. Lines that make no sense are skipped. */
+    /** The ready-made schedule a soft line belongs to, or null. */
+    static String softPresetOf(String kind) {
+        return "s".equals(kind) ? Presets.STUDY : null;
+    }
+
+    /**
+     * Orders' firm stretches per ready-made schedule, joined and in order: the ones strict mode holds.
+     * Lines that make no sense are skipped.
+     */
     static Map<String, List<Span>> parse(String data) {
+        return lines(data, false);
+    }
+
+    /** Orders' soft stretches per ready-made schedule: blocked during, never held. */
+    static Map<String, List<Span>> parseSoft(String data) {
+        return lines(data, true);
+    }
+
+    private static Map<String, List<Span>> lines(String data, boolean soft) {
         Map<String, List<Span>> raw = new HashMap<>();
         for (String id : Presets.ids()) {
             raw.put(id, new ArrayList<>());
@@ -66,7 +86,7 @@ final class OrdersLink {
                 if (p.length < 3 || taken >= MAX_SPANS) {
                     continue;
                 }
-                String id = presetOf(p[0]);
+                String id = soft ? softPresetOf(p[0]) : presetOf(p[0]);
                 if (id == null) {
                     continue;
                 }

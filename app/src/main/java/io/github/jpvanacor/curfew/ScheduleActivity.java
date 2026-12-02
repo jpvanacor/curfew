@@ -447,7 +447,7 @@ public class ScheduleActivity extends Activity {
         Store st = Store.get(this);
         ZonedDateTime now = ZonedDateTime.now();
         long wallNow = System.currentTimeMillis();
-        long end = draft.enabled ? Engine.endOf(st, draft, now, now.truncatedTo(ChronoUnit.MINUTES), wallNow) : -1;
+        long end = draft.enabled ? Engine.firmEndOf(st, draft, now, now.truncatedTo(ChronoUnit.MINUTES), wallNow) : -1;
         if (st.strict && end > wallNow) {
             new AlertDialog.Builder(this)
                     .setTitle("This starts now")
