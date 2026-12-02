@@ -9,6 +9,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.time.Instant;
+import java.time.ZoneId;
+
 /** Small helpers to build the screens in code, so there are no layout files to keep in sync. */
 final class Ui {
     static final int GREEN = 0xFF2E9D4F;
@@ -92,10 +95,20 @@ final class Ui {
     /** "12:00" today, or with the weekday when it is another day. */
     static String when(Context c, long millis) {
         int flags = DateUtils.FORMAT_SHOW_TIME;
-        if (!DateUtils.isToday(millis)) {
+        if (!isToday(millis)) {
             flags |= DateUtils.FORMAT_SHOW_WEEKDAY;
         }
         return DateUtils.formatDateTime(c, millis, flags);
+    }
+
+    /**
+     * True if that moment is on today's date in the phone's time zone. Worked out here, by the app's own clock, so
+     * that it is the same on every version of Android (older ones do it with a class Android has since retired).
+     */
+    static boolean isToday(long millis) {
+        ZoneId zone = ZoneId.systemDefault();
+        return Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
+                .equals(Instant.ofEpochMilli(Engine.wallNow()).atZone(zone).toLocalDate());
     }
 
     static void toast(Context c, CharSequence s) {

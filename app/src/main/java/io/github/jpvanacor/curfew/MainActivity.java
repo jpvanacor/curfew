@@ -242,7 +242,7 @@ public class MainActivity extends Activity {
 
     /** "today at 14:02", or with the date when it was another day. */
     private String sent(long at) {
-        if (DateUtils.isToday(at)) {
+        if (Ui.isToday(at)) {
             return "today at " + DateUtils.formatDateTime(this, at, DateUtils.FORMAT_SHOW_TIME);
         }
         return "on " + DateUtils.formatDateTime(this, at, DateUtils.FORMAT_SHOW_WEEKDAY | DateUtils.FORMAT_SHOW_DATE
