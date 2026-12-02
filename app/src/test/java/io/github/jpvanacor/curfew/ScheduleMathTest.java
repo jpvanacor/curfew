@@ -258,4 +258,32 @@ public class ScheduleMathTest {
             assertFalse(ready.limited());
         }
     }
+
+    @Test
+    public void coveringTheWeekMeansNoMinuteIsFree() {
+        java.util.Random r = new java.util.Random(5);
+        int covered = 0;
+        for (int round = 0; round < 3000; round++) {
+            List<Window> w = new ArrayList<>();
+            int n = 1 + r.nextInt(4);
+            for (int i = 0; i < n; i++) {
+                int start = r.nextInt(24) * 60;
+                // Long times and many days, so that a good share of the rounds do cover the week.
+                int length = r.nextInt(3) == 0 ? 1440 : 600 + r.nextInt(14) * 60;
+                int days = r.nextInt(3) == 0 ? ScheduleMath.ALL_DAYS : ScheduleMath.ALL_DAYS & ~(1 << r.nextInt(7));
+                w.add(new Window(days, start, (start + length) % 1440));
+            }
+            boolean free = false;
+            for (int day = 0; day < 7 && !free; day++) {
+                for (int minute = 0; minute < 1440 && !free; minute++) {
+                    free = ScheduleMath.remainingMinutes(w, day, minute) < 0;
+                }
+            }
+            assertEquals("round " + round, !free, ScheduleMath.coversWeek(w));
+            if (!free) {
+                covered++;
+            }
+        }
+        assertTrue("both answers came up often: " + covered, covered > 300 && covered < 2700);
+    }
 }

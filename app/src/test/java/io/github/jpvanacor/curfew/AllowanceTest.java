@@ -337,4 +337,121 @@ public class AllowanceTest {
         assertEquals(1999, ranOutAt);
         assertEquals(ms(MON, 22, 15), state(evening(), used, 20, at(MON, 20, 0)).blockedUntil);
     }
+
+    /** One time of a schedule on one day, worked out the long way: from when to when, and what was used in it. */
+    private static final class Stretch {
+        final long start;
+        final long end;
+        long used;
+
+        Stretch(long start, long end) {
+            this.start = start;
+            this.end = end;
+        }
+    }
+
+    /**
+     * The same rules written a second time, with no keys and no "which day did it start": every time of every day is
+     * laid out as a stretch on the clock, and each keeps its own count. Random schedules and random evenings must come
+     * out the same in both.
+     */
+    @Test
+    public void aSecondWayOfWorkingItOutAgrees() {
+        Random r = new Random(2026);
+        int blockedMoments = 0;
+        int openMoments = 0;
+        int overlapping = 0;
+        for (int round = 0; round < 400; round++) {
+            List<Window> windows = new ArrayList<>();
+            int n = 1 + r.nextInt(3);
+            for (int i = 0; i < n; i++) {
+                int start = r.nextInt(48) * 30;
+                int length = r.nextInt(6) == 0 ? 1440 : 30 + r.nextInt(20) * 30;
+                windows.add(new Window(1 + r.nextInt(127), start, (start + length) % 1440));
+            }
+            if (r.nextInt(8) == 0) {
+                // Two times that start together.
+                Window first = windows.get(0);
+                windows.add(new Window(first.days, first.start, (first.start + 60 + r.nextInt(5) * 60) % 1440));
+            }
+            int limit = 1 + r.nextInt(40);
+            long limitMs = limit * MIN;
+
+            List<Stretch> stretches = new ArrayList<>();
+            for (int day = -2; day <= 6; day++) {
+                ZonedDateTime midnight = at(day, 0, 0);
+                int dayIndex = midnight.getDayOfWeek().getValue() - 1;
+                for (Window w : windows) {
+                    if ((w.days & (1 << dayIndex)) != 0) {
+                        long start = midnight.plusMinutes(w.start).toInstant().toEpochMilli();
+                        stretches.add(new Stretch(start, start + ScheduleMath.durationMinutes(w.start, w.end) * MIN));
+                    }
+                }
+            }
+
+            Map<Long, Long> used = new HashMap<>();
+            boolean using = false;
+            long stepMs = 30_000;
+            ZonedDateTime t = at(0, 0, 0);
+            for (int step = 0; step < 5 * 24 * 120; step++, t = t.plusSeconds(30)) {
+                long now = t.toInstant().toEpochMilli();
+                if (r.nextInt(40) == 0) {
+                    using = !using;
+                }
+                // The long way.
+                boolean open = false;
+                long blockedUntil = -1;
+                long openUntil = -1;
+                long left = Long.MAX_VALUE;
+                long leftUntil = -1;
+                int running = 0;
+                for (Stretch s : stretches) {
+                    if (s.start <= now && now < s.end) {
+                        open = true;
+                        running++;
+                        openUntil = Math.max(openUntil, s.end);
+                        long l = limitMs - s.used;
+                        if (l <= 0) {
+                            blockedUntil = Math.max(blockedUntil, s.end);
+                        }
+                        if (l < left || (l == left && s.end > leftUntil)) {
+                            left = l;
+                            leftUntil = s.end;
+                        }
+                    }
+                }
+                Allowance.State got = state(windows, used, limit, t);
+                String where = "round " + round + " at " + t;
+                assertEquals(where, open, got.open);
+                assertEquals(where, blockedUntil, got.blockedUntil);
+                assertEquals(where, openUntil, got.openUntil);
+                if (open) {
+                    assertEquals(where, left, got.leftMs);
+                    assertEquals(where, leftUntil, got.leftUntil);
+                    openMoments++;
+                }
+                if (running > 1) {
+                    overlapping++;
+                }
+                if (blockedUntil >= 0) {
+                    blockedMoments++;
+                    continue;
+                }
+                if (using && open) {
+                    // Not blocked: the next 30 seconds on the apps count in every running time.
+                    boolean ranOut = false;
+                    for (Stretch s : stretches) {
+                        if (s.start <= now && now < s.end && s.used < limitMs) {
+                            s.used = Math.min(limitMs, s.used + stepMs);
+                            ranOut |= s.used >= limitMs;
+                        }
+                    }
+                    assertEquals(where, ranOut, spend(windows, used, limit, t, stepMs));
+                }
+            }
+        }
+        assertTrue("the random evenings reached the allowance often: " + blockedMoments, blockedMoments > 50_000);
+        assertTrue("and had minutes left often: " + openMoments, openMoments > 500_000);
+        assertTrue("and had two times running at once: " + overlapping, overlapping > 50_000);
+    }
 }
