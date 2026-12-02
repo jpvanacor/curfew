@@ -33,7 +33,7 @@ A schedule of your own can give its apps some minutes in each of its times, for 
 - To give one app minutes of its own, put it in a schedule of its own. An app that is in two schedules counts in both, and is blocked when either runs out.
 - With *The whole phone, except the apps I choose*, the minutes are for everything except those apps.
 - The notification and the schedule's card show what is left.
-- Counted: the app in front, with the screen on and the phone unlocked. Not counted: the screen off (music that plays on), picture-in-picture over another app, and time while another schedule is blocking the app.
+- Counted: the app in front, with the screen on and the phone unlocked. Not counted: the screen off (so music that plays on), the lock screen, and time while another schedule is blocking the app. Curfew counts the app Android reports as opened last, so a video that plays on in a small window over another app is not counted either.
 - The three ready-made schedules have no allowance: they block for the whole of their times.
 
 ## Ready-made from Orders
@@ -89,15 +89,15 @@ Times that cover the whole week with no gap would hold a schedule for good. The 
 ## Limits
 
 - Curfew checks the open app about twice a second while a block runs, so a blocked app can show for a moment before it is covered.
-- An allowance is counted in those same looks, so it is right to within a second per visit to an app. What was used is written every 15 seconds: if Curfew is killed, up to 15 seconds can be given back.
+- An allowance is counted in those same looks, about 0.6 seconds apart, and the first moment of each visit to an app is not counted. What was used is written every 15 seconds: if Curfew is killed, up to 15 seconds can be given back.
 - Notifications from blocked apps still arrive.
 - Restarting the phone in safe mode turns off all downloaded apps, Curfew included. That is the way out in an emergency.
 
 ## Build
 
-Every push to `main` runs the unit tests, builds the signed APK and publishes it as a release (GitHub Actions, `.github/workflows/android.yml`). The signing key is in the repository on purpose, so every build can update the last one: this is a personal sideloaded app.
+Every push to `main` runs the unit tests, builds the signed APK and publishes it as a release (GitHub Actions, `.github/workflows/android.yml`). The unit tests are the rules (schedules, Follow Orders, allowances) and `ScreensTest`: the real main screen, editor and watcher on a simulated phone ([Robolectric](https://robolectric.org), which runs Android's own code on the JVM). It taps through the screens, and lets the watcher count an allowance and cover an app. The signing key is in the repository on purpose, so every build can update the last one: this is a personal sideloaded app.
 
-Two more sets of checks are run by hand, without a phone:
+Two more things are run by hand, without a phone:
 
 - `tests/follow/run.sh`: Follow Orders and allowances end to end. The app's real rules run against a fake phone whose clocks, storage and Orders app the simulation controls (a day in strict mode, restarts, a changed clock, evenings with an allowance). It needs a JDK, the SDK's `android.jar` and an `org.json` jar.
-- `tests/screens/run.sh`: the real screens and the real watcher on a simulated phone ([Robolectric](https://robolectric.org), which runs Android's own code on the JVM). It opens the main screen and the editor, taps through them, and lets the watcher count an allowance and cover an app. It needs a JDK 21, the SDK's `android.jar` and Robolectric (the script says how to fetch it).
+- `tests/screens/run.sh`: the build's `ScreensTest` without the Android build tools. It needs a JDK 21, the SDK's `android.jar` and Robolectric (the script says how to fetch it).

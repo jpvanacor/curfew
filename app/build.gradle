@@ -51,6 +51,14 @@ android {
             includeAndroidResources = true
             all {
                 maxHeapSize = '2g'
+                // One line per test class in the build's output, so the log shows what ran.
+                afterSuite { desc, result ->
+                    if (desc.className != null) {
+                        println "  ${desc.className.tokenize('.').last()}: ${result.testCount} tests, ${result.failedTestCount} failed, ${result.skippedTestCount} skipped"
+                    } else if (desc.parent == null) {
+                        println "Unit tests: ${result.testCount} run, ${result.failedTestCount} failed, ${result.skippedTestCount} skipped"
+                    }
+                }
             }
         }
     }
