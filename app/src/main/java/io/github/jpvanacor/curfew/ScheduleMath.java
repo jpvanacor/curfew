@@ -44,25 +44,6 @@ public final class ScheduleMath {
         return -1;
     }
 
-    /**
-     * The day the window running at this moment started: 0 for today, 1 for yesterday, or -1 if the window is not
-     * running. It runs exactly when remainingMinutes says so.
-     */
-    public static int startedDaysAgo(int days, int start, int end, int dayIndex, int minute) {
-        boolean today = (days & (1 << dayIndex)) != 0;
-        boolean yesterday = (days & (1 << ((dayIndex + 6) % 7))) != 0;
-        if (start < end) {
-            return (today && minute >= start && minute < end) ? 0 : -1;
-        }
-        if (today && minute >= start) {
-            return 0;
-        }
-        if (yesterday && minute < end) {
-            return 1;
-        }
-        return -1;
-    }
-
     /** Minutes left in the running time that ends last, or -1 if none of the times is running. */
     public static int remainingMinutes(List<Window> windows, int dayIndex, int minute) {
         int best = -1;
@@ -90,7 +71,7 @@ public final class ScheduleMath {
         return m == 0 ? h + " h" : h + " h " + m + " min";
     }
 
-    /** What is left of an allowance, in words: "8 min", rounded up to the minute, or "less than 1 min". */
+    /** What is left of a stretch of time, in words: "8 min", rounded up to the minute, or "less than 1 min". */
     public static String left(long leftMs) {
         if (leftMs < 60_000) {
             return "less than 1 min";

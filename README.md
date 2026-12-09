@@ -21,20 +21,21 @@ Curfew shows "Blocking is on" and keeps a small notification while it works.
 - An end time before the start time ends the next day (22:00 to 07:00). The same start and end time lasts 24 hours.
 - Calls, the home screen, the keyboard, alarms and Curfew itself are never blocked.
 - When you open a blocked app, Curfew covers it, says until when it is blocked, and goes to the home screen.
-- A schedule can have an **allowance** instead of blocking for its whole time: see below.
+- For games and social media there are **timed apps**: see below.
 
-## Allowance
+## Timed apps
 
-A schedule of your own can give its apps some minutes in each of its times, for example "Instagram and YouTube, every day 19:00 - 22:15, 20 minutes". In the editor, type the minutes under **Allowance**. Empty or 0 means no allowance: blocked for the whole time.
+For the apps you don't want to spend much time on, at any hour: games, social media, video. Open **Timed apps** on the main screen, check the list, turn the switch on.
 
-- Inside the time the apps open as usual, and Curfew counts the time one of them is on the screen. The minutes are shared by all the apps of the schedule.
-- When the minutes are used up, the apps are blocked until that time ends. Outside the schedule's times they are free and nothing is counted.
-- Every time starts with the full allowance. Nothing is carried over, and two times back to back (19:00 - 20:30 and 20:30 - 22:15) are two allowances.
-- To give one app minutes of its own, put it in a schedule of its own. An app that is in two schedules counts in both, and is blocked when either runs out.
-- With *The whole phone, except the apps I choose*, the minutes are for everything except those apps.
-- The notification and the schedule's card show what is left.
-- Counted: the app in front, with the screen on and the phone unlocked. Not counted: the screen off (so music that plays on), the lock screen, and time while another schedule is blocking the app. Curfew counts the app Android reports as opened last, so a video that plays on in a small window over another app is not counted either.
-- The three ready-made schedules have no allowance: they block for the whole of their times.
+- When you open an app on the list, Curfew covers it and asks **how long**: 5, 10, 15, 20 minutes, up to the limit you set (30 minutes to start with). "Not now" goes to the home screen, and so does Curfew after 20 seconds without an answer.
+- The answer starts a session for **all the apps on the list together**. It runs on the clock, whether you stay in the app or not. With a minute left, a strip at the top says so.
+- When the time is up, all the apps on the list are **blocked** for the block time (2 hours to start with). After that, the next one you open asks again.
+- The first time, Curfew ticks the games, social and video apps it recognises on the phone (not WhatsApp, Telegram or SMS). Check that list before you save it: an app the phone does not label as one of those is not found, and you add it yourself.
+- **Making it easier takes a day.** Taking an app off the list, more minutes, a shorter block and switching it off each start to count 24 hours after you save them. The main screen says what is waiting and since when. Anything stricter counts at once. A slip can be taken back for 10 minutes: an app you just added, or the switch you just turned on.
+- A session or a block is measured by the clock that runs since the phone was switched on, so changing the phone's date or time does not end it, and does not bring a waiting rule forward. After a restart Curfew goes by date and time.
+- A schedule that blocks an app comes first: inside its times the app is blocked without a question.
+
+Versions 1.6 to 1.9 had an *allowance* inside a schedule instead (so many minutes in each of its times). It is gone. A schedule that had one is switched off, gets "(was an allowance)" in its name, and the apps it listed are put on the timed list, which stays off until you turn it on. Delete the old schedule when you have looked at it.
 
 ## Ready-made from Orders
 
@@ -82,22 +83,22 @@ With strict mode on, while a schedule runs you can't:
 
 Changing the phone's date or time does not end a block early. You can still add new schedules and edit the ones that are not running. Updates to Curfew install only when no strict block is running.
 
-**A schedule with an allowance** is held from the start of each of its times, minutes left or not: it can't be edited, turned off or deleted until that time ends, and strict mode can't be turned off. Settings and the app installer lock only once the minutes are used up. Otherwise an allowance for the evening would lock Settings for the whole evening. The price: while minutes are left, Settings is open, and Curfew can be stopped there or the phone's clock changed.
+**With timed apps**, strict mode can't be turned off from the moment you answer "how long?" until the block after that session ends, and Settings and the app installer are locked while that block runs. During the session, and whenever nothing is running, Settings is open: there Curfew can be stopped or lose its permissions, in strict mode too. Without strict mode Settings is open during the block as well.
 
 Times that cover the whole week with no gap would hold a schedule for good. The editor asks before saving one.
 
 ## Limits
 
-- Curfew checks the open app about twice a second while a block runs, so a blocked app can show for a moment before it is covered.
-- An allowance is counted in those same looks, about 0.6 seconds apart, and the first moment of each visit to an app is not counted. What was used is written every 15 seconds: if Curfew is killed, up to 15 seconds can be given back.
+- Curfew checks the open app about twice a second while a block runs or the timed apps are on, so a blocked or timed app can show for a moment before it is covered.
+- A timed app is the app Android reports as opened last. A video that plays on in a small window over another app, or sound that plays on after you left the app, is not stopped by the question or the block.
 - Notifications from blocked apps still arrive.
 - Restarting the phone in safe mode turns off all downloaded apps, Curfew included. That is the way out in an emergency.
 
 ## Build
 
-Every push to `main` runs the unit tests, builds the signed APK and publishes it as a release (GitHub Actions, `.github/workflows/android.yml`). The unit tests are the rules (schedules, Follow Orders, allowances) and `ScreensTest`: the real main screen, editor and watcher on a simulated phone ([Robolectric](https://robolectric.org), which runs Android's own code on the JVM). It taps through the screens, and lets the watcher count an allowance and cover an app. The signing key is in the repository on purpose, so every build can update the last one: this is a personal sideloaded app.
+Every push to `main` runs the unit tests, builds the signed APK and publishes it as a release (GitHub Actions, `.github/workflows/android.yml`). The unit tests are the rules (schedules, Follow Orders, timed apps) and `ScreensTest`: the real screens and watcher on a simulated phone ([Robolectric](https://robolectric.org), which runs Android's own code on the JVM). It taps through the screens, answers the timed apps' question, and lets the watcher cover and uncover apps as the clock moves. The signing key is in the repository on purpose, so every build can update the last one: this is a personal sideloaded app.
 
 Two more things are run by hand, without a phone:
 
-- `tests/follow/run.sh`: Follow Orders and allowances end to end. The app's real rules run against a fake phone whose clocks, storage and Orders app the simulation controls (a day in strict mode, restarts, a changed clock, evenings with an allowance). It needs a JDK, the SDK's `android.jar` and an `org.json` jar.
+- `tests/follow/run.sh`: Follow Orders end to end. The app's real rules run against a fake phone whose clocks, storage and Orders app the simulation controls (a day in strict mode, restarts, a changed clock). It needs a JDK, the SDK's `android.jar` and an `org.json` jar.
 - `tests/screens/run.sh`: the build's `ScreensTest` without the Android build tools. It needs a JDK 21, the SDK's `android.jar` and Robolectric (the script says how to fetch it).

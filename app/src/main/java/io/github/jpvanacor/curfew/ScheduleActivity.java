@@ -3,26 +3,12 @@ package io.github.jpvanacor.curfew;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.TimePickerDialog;
-import android.content.Context;
-import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
-import android.graphics.drawable.Drawable;
 import android.os.Bundle;
-import android.text.Editable;
-import android.text.InputFilter;
-import android.text.InputType;
-import android.text.TextWatcher;
 import android.text.format.DateFormat;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.BaseAdapter;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ListView;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
@@ -31,16 +17,8 @@ import android.widget.ToggleButton;
 
 import org.json.JSONObject;
 
-import java.text.Collator;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
 import java.util.function.IntConsumer;
 
 /** Create or edit one schedule. */
@@ -56,9 +34,6 @@ public class ScheduleActivity extends Activity {
     private TextView modeHint;
     private Button appsButton;
     private TextView appsSummary;
-    /** Null for a ready-made schedule: those have no allowance. */
-    private EditText limitEdit;
-    private TextView limitHint;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -156,40 +131,6 @@ public class ScheduleActivity extends Activity {
         appsSummary = Ui.small(this, "");
         root.addView(appsSummary);
 
-        root.addView(Ui.section(this, "Allowance"));
-        if (Presets.isPreset(draft.id)) {
-            root.addView(Ui.small(this, "The ready-made schedules block for the whole of their times. For an allowance, "
-                    + "add a schedule of your own."));
-        } else {
-            LinearLayout row = Ui.row(this);
-            limitEdit = new EditText(this);
-            limitEdit.setSingleLine(true);
-            limitEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
-            limitEdit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(4)});
-            limitEdit.setEms(4);
-            limitEdit.setHint("0");
-            limitEdit.setText(draft.limitMinutes > 0 ? String.valueOf(draft.limitMinutes) : "");
-            row.addView(limitEdit);
-            row.addView(Ui.body(this, "  minutes in each time"), Ui.weight());
-            root.addView(row, Ui.fullWidth(this, 0, 0));
-            limitHint = Ui.small(this, "");
-            root.addView(limitHint);
-            limitEdit.addTextChangedListener(new TextWatcher() {
-                @Override
-                public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-                }
-
-                @Override
-                public void onTextChanged(CharSequence s, int start, int before, int count) {
-                }
-
-                @Override
-                public void afterTextChanged(Editable s) {
-                    updateLimit();
-                }
-            });
-        }
-
         Button save = new Button(this);
         save.setText(isNew ? "Create schedule" : "Save");
         save.setOnClickListener(v -> save());
@@ -206,43 +147,6 @@ public class ScheduleActivity extends Activity {
         setContentView(scroll);
         renderTimes();
         updateApps();
-    }
-
-    /** The allowance typed in the form: 0 when the field is empty, is not there, or holds no number. */
-    private int typedLimit() {
-        if (limitEdit == null) {
-            return 0;
-        }
-        try {
-            int n = Integer.parseInt(limitEdit.getText().toString().trim());
-            return Math.max(0, Math.min(ScheduleMath.MINUTES_PER_DAY - 1, n));
-        } catch (NumberFormatException e) {
-            return 0;
-        }
-    }
-
-    private void updateLimit() {
-        if (limitHint == null) {
-            return;
-        }
-        int n = typedLimit();
-        if (n == 0) {
-            limitHint.setText("0 or empty: no allowance, blocked for the whole of each time.\n"
-                    + "With a number, the apps can be used that many minutes in each time, all of them together, and "
-                    + "are blocked from then until that time ends.");
-            return;
-        }
-        StringBuilder sb = new StringBuilder("In each time the apps can be used for " + ScheduleMath.duration(n)
-                + ", all of them together. Then they are blocked until that time ends. Every time starts with the full "
-                + ScheduleMath.duration(n) + ": nothing is carried over. Outside the times the apps are free.");
-        for (Window w : draft.windows) {
-            if (ScheduleMath.durationMinutes(w.start, w.end) <= n) {
-                sb.append("\nNote: ").append(w.timeLabel()).append(" is not longer than the allowance, so nothing is "
-                        + "ever blocked in it.");
-                break;
-            }
-        }
-        limitHint.setText(sb);
     }
 
     private void renderTimes() {
@@ -272,7 +176,6 @@ public class ScheduleActivity extends Activity {
             row.setOnClickListener(v -> editWindow(index));
             timesBox.addView(row, Ui.fullWidth(this, 0, 8));
         }
-        updateLimit();
     }
 
     /** Add a time (index -1) or change one. */
@@ -392,118 +295,20 @@ public class ScheduleActivity extends Activity {
         if (draft.allowMode) {
             appsButton.setText("Apps to allow (" + n + ")");
             modeHint.setText("Every other app is blocked. Calls, the home screen, the keyboard and alarms always work.");
-            appsSummary.setText(n == 0 ? "None: only calls, the home screen, the keyboard and alarms work." : labels(draft.apps));
+            appsSummary.setText(n == 0 ? "None: only calls, the home screen, the keyboard and alarms work." : AppPicker.labels(this, draft.apps));
         } else {
             appsButton.setText("Apps to block (" + n + ")");
             modeHint.setText("Only these apps are blocked.");
-            appsSummary.setText(n == 0 ? "No apps chosen yet." : labels(draft.apps));
+            appsSummary.setText(n == 0 ? "No apps chosen yet." : AppPicker.labels(this, draft.apps));
         }
-    }
-
-    private String labels(Set<String> packages) {
-        PackageManager pm = getPackageManager();
-        List<String> names = new ArrayList<>();
-        for (String p : packages) {
-            try {
-                names.add(pm.getApplicationLabel(pm.getApplicationInfo(p, 0)).toString());
-            } catch (Exception e) {
-                // Not installed on this phone: nothing to show.
-            }
-        }
-        if (names.isEmpty()) {
-            return "None of these apps is installed.";
-        }
-        names.sort(Collator.getInstance());
-        int shown = Math.min(names.size(), 8);
-        StringBuilder sb = new StringBuilder(String.join(", ", names.subList(0, shown)));
-        if (names.size() > shown) {
-            sb.append(" and ").append(names.size() - shown).append(" more");
-        }
-        return sb.toString();
     }
 
     private void pickApps() {
-        final Set<String> chosen = new HashSet<>(draft.apps);
-        LinearLayout box = Ui.column(this, 12);
-        EditText search = new EditText(this);
-        search.setSingleLine(true);
-        search.setHint("Search apps");
-        box.addView(search, Ui.fullWidth(this, 0, 4));
-        TextView loading = Ui.small(this, "Loading apps…");
-        box.addView(loading);
-        ListView list = new ListView(this);
-        int height = (int) (getResources().getDisplayMetrics().heightPixels * 0.55f);
-        box.addView(list, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, height));
-        final AppAdapter adapter = new AppAdapter(chosen);
-        list.setAdapter(adapter);
-        list.setOnItemClickListener((parent, view, position, rowId) -> {
-            AppEntry e = adapter.getItem(position);
-            if (!chosen.remove(e.pkg)) {
-                chosen.add(e.pkg);
-            }
-            adapter.notifyDataSetChanged();
+        AppPicker.show(this, draft.allowMode ? "Apps allowed during the block" : "Apps to block", draft.apps, chosen -> {
+            draft.apps.clear();
+            draft.apps.addAll(chosen);
+            updateApps();
         });
-        search.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-                adapter.filter(s.toString());
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-            }
-        });
-        new AlertDialog.Builder(this)
-                .setTitle(draft.allowMode ? "Apps allowed during the block" : "Apps to block")
-                .setView(box)
-                .setPositiveButton("OK", (dialog, which) -> {
-                    draft.apps.clear();
-                    draft.apps.addAll(chosen);
-                    updateApps();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-        final Set<String> firstChosen = new HashSet<>(chosen);
-        new Thread(() -> {
-            List<AppEntry> apps = loadApps(firstChosen);
-            runOnUiThread(() -> {
-                loading.setVisibility(View.GONE);
-                adapter.setAll(apps);
-            });
-        }).start();
-    }
-
-    /** Apps with an icon on the home screen, chosen ones first, then by name. */
-    private List<AppEntry> loadApps(Set<String> chosen) {
-        PackageManager pm = getPackageManager();
-        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        Map<String, AppEntry> byPackage = new HashMap<>();
-        for (ResolveInfo r : pm.queryIntentActivities(launcher, 0)) {
-            if (r.activityInfo == null) {
-                continue;
-            }
-            String pkg = r.activityInfo.packageName;
-            if (pkg.equals(getPackageName()) || byPackage.containsKey(pkg)) {
-                continue;
-            }
-            CharSequence label = r.activityInfo.applicationInfo.loadLabel(pm);
-            byPackage.put(pkg, new AppEntry(pkg, label == null ? pkg : label.toString()));
-        }
-        List<AppEntry> apps = new ArrayList<>(byPackage.values());
-        Collator collator = Collator.getInstance();
-        apps.sort((a, b) -> {
-            boolean ca = chosen.contains(a.pkg);
-            boolean cb = chosen.contains(b.pkg);
-            if (ca != cb) {
-                return ca ? -1 : 1;
-            }
-            return collator.compare(a.label, b.label);
-        });
-        return apps;
     }
 
     private void save() {
@@ -539,13 +344,11 @@ public class ScheduleActivity extends Activity {
         Store st = Store.get(this);
         ZonedDateTime now = Engine.now();
         long wallNow = Engine.wallNow();
-        long end = draft.enabled ? Engine.lockEndOf(st, draft, now, now.truncatedTo(ChronoUnit.MINUTES), wallNow) : -1;
+        long end = draft.enabled ? Engine.firmEndOf(st, draft, now, now.truncatedTo(ChronoUnit.MINUTES), wallNow) : -1;
         if (st.strict && end > wallNow) {
             new AlertDialog.Builder(this)
                     .setTitle("This starts now")
-                    .setMessage((draft.limited()
-                            ? "Strict mode is on and one of this schedule's times is running, so it will be locked until "
-                            : "Strict mode is on, so this schedule will be locked until ") + Ui.when(this, end)
+                    .setMessage("Strict mode is on, so this schedule will be locked until " + Ui.when(this, end)
                             + ". You won't be able to change or delete it before then.")
                     .setPositiveButton("Start it", (dialog, which) -> commit())
                     .setNegativeButton("Go back", null)
@@ -592,112 +395,5 @@ public class ScheduleActivity extends Activity {
         String name = nameEdit.getText().toString().trim();
         draft.name = name.isEmpty() ? "Block" : name;
         draft.allowMode = allowOnly.isChecked();
-        if (limitEdit != null) {
-            draft.limitMinutes = typedLimit();
-        }
-    }
-
-    private static final class AppEntry {
-        final String pkg;
-        final String label;
-
-        AppEntry(String pkg, String label) {
-            this.pkg = pkg;
-            this.label = label;
-        }
-    }
-
-    private static final class Row {
-        final LinearLayout view;
-        final ImageView icon;
-        final TextView label;
-        final CheckBox check;
-
-        Row(Context c) {
-            view = Ui.row(c);
-            int pad = Ui.dp(c, 6);
-            view.setPadding(pad, pad, pad, pad);
-            icon = new ImageView(c);
-            int size = Ui.dp(c, 36);
-            view.addView(icon, new LinearLayout.LayoutParams(size, size));
-            label = Ui.body(c, "");
-            label.setPadding(Ui.dp(c, 12), 0, Ui.dp(c, 8), 0);
-            view.addView(label, Ui.weight());
-            check = new CheckBox(c);
-            check.setClickable(false);
-            check.setFocusable(false);
-            view.addView(check);
-        }
-    }
-
-    private final class AppAdapter extends BaseAdapter {
-        private final Set<String> chosen;
-        private final Map<String, Drawable> icons = new HashMap<>();
-        private List<AppEntry> all = new ArrayList<>();
-        private List<AppEntry> shown = new ArrayList<>();
-        private String query = "";
-
-        AppAdapter(Set<String> chosen) {
-            this.chosen = chosen;
-        }
-
-        void setAll(List<AppEntry> apps) {
-            all = apps;
-            filter(query);
-        }
-
-        void filter(String q) {
-            query = q.trim().toLowerCase(Locale.ROOT);
-            List<AppEntry> out = new ArrayList<>();
-            for (AppEntry e : all) {
-                if (query.isEmpty() || e.label.toLowerCase(Locale.ROOT).contains(query) || e.pkg.contains(query)) {
-                    out.add(e);
-                }
-            }
-            shown = out;
-            notifyDataSetChanged();
-        }
-
-        @Override
-        public int getCount() {
-            return shown.size();
-        }
-
-        @Override
-        public AppEntry getItem(int position) {
-            return shown.get(position);
-        }
-
-        @Override
-        public long getItemId(int position) {
-            return position;
-        }
-
-        @Override
-        public View getView(int position, View convertView, ViewGroup parent) {
-            Row row;
-            View v = convertView;
-            if (v == null) {
-                row = new Row(parent.getContext());
-                v = row.view;
-                v.setTag(row);
-            } else {
-                row = (Row) v.getTag();
-            }
-            AppEntry e = shown.get(position);
-            row.label.setText(e.label);
-            row.check.setChecked(chosen.contains(e.pkg));
-            Drawable d = icons.get(e.pkg);
-            if (d == null) {
-                try {
-                    d = getPackageManager().getApplicationIcon(e.pkg);
-                    icons.put(e.pkg, d);
-                } catch (Exception ignored) {
-                    d = null;
-                }
-            }
-            row.icon.setImageDrawable(d);
-            return v;
-        }
     }
 }

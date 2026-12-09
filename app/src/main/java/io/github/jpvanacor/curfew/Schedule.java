@@ -22,10 +22,10 @@ public final class Schedule {
     public Set<String> apps = new LinkedHashSet<>();
     public boolean enabled = true;
     /**
-     * 0: the apps are blocked for the whole of each time. More: an allowance, the minutes the apps can be used in
-     * each time, all of them together, before they are blocked until that time ends (Allowance has the rules).
+     * Read from what versions 1.6 to 1.9 stored and never written again: the minutes of the allowance such a schedule
+     * had. Store turns those schedules off and moves their apps to the timed list (Store.moveAllowances).
      */
-    public int limitMinutes;
+    int oldAllowance;
 
     public static Schedule newDefault(int number) {
         Schedule s = new Schedule();
@@ -46,22 +46,8 @@ public final class Schedule {
         }
         s.allowMode = allowMode;
         s.enabled = enabled;
-        s.limitMinutes = limitMinutes;
         s.apps = new LinkedHashSet<>(apps);
         return s;
-    }
-
-    /**
-     * True if this schedule has an allowance. The three ready-made schedules never do: they follow the Orders routine
-     * and block for the whole of their times.
-     */
-    public boolean limited() {
-        return limitMinutes > 0 && !Presets.isPreset(id);
-    }
-
-    /** The allowance of each time, in milliseconds. */
-    public long limitMs() {
-        return limitMinutes * 60_000L;
     }
 
     /** Minutes left if one of its times is running now, otherwise -1. Ignores the enabled switch. */
@@ -86,7 +72,6 @@ public final class Schedule {
         o.put("windows", times);
         o.put("allowMode", allowMode);
         o.put("enabled", enabled);
-        o.put("limit", limitMinutes);
         JSONArray list = new JSONArray();
         for (String p : apps) {
             list.put(p);
@@ -118,7 +103,7 @@ public final class Schedule {
         }
         s.allowMode = o.optBoolean("allowMode", false);
         s.enabled = o.optBoolean("enabled", true);
-        s.limitMinutes = clampMinute(o.optInt("limit", 0));
+        s.oldAllowance = clampMinute(o.optInt("limit", 0));
         JSONArray list = o.optJSONArray("apps");
         if (list != null) {
             for (int i = 0; i < list.length(); i++) {

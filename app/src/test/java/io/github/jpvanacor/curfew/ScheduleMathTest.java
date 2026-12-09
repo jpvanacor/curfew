@@ -197,7 +197,7 @@ public class ScheduleMathTest {
     }
 
     @Test
-    public void whatIsLeftOfAnAllowanceIsRoundedUpToTheMinute() {
+    public void whatIsLeftIsRoundedUpToTheMinute() {
         assertEquals("20 min", ScheduleMath.left(20 * 60_000L));
         assertEquals("20 min", ScheduleMath.left(19 * 60_000L + 1));
         assertEquals("19 min", ScheduleMath.left(19 * 60_000L));
@@ -238,24 +238,6 @@ public class ScheduleMathTest {
         // The ready-made schedules leave most of the week free.
         for (String id : Presets.ids()) {
             assertFalse(ScheduleMath.coversWeek(Presets.windows(id)));
-        }
-    }
-
-    @Test
-    public void onlyAScheduleOfYourOwnCanHaveAnAllowance() {
-        Schedule own = Schedule.newDefault(1);
-        assertFalse(own.limited());
-        own.limitMinutes = 20;
-        assertTrue(own.limited());
-        assertEquals(20 * 60_000L, own.limitMs());
-        assertEquals(20, own.copy().limitMinutes);
-        assertTrue(own.copy().limited());
-        for (String id : Presets.ids()) {
-            Schedule ready = new Schedule();
-            ready.id = id;
-            ready.windows = Presets.windows(id);
-            ready.limitMinutes = 20;
-            assertFalse(ready.limited());
         }
     }
 

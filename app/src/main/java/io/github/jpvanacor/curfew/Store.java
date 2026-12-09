@@ -30,13 +30,10 @@ public final class Store {
     public long ordersAt;
     /** Today's promise for each ready-made schedule: in strict mode it only grows (OrdersLink.accept). */
     public final Map<String, List<OrdersLink.Span>> promised = new HashMap<>();
-    /**
-     * Allowances: schedule id to what was used in each of its times (the time's key to milliseconds).
-     * Allowance has the rules.
-     */
-    public final Map<String, Map<Long, Long>> usage = new HashMap<>();
-    /** What was used changed since it was last written. */
-    private boolean usageDirty;
+    /** Timed apps: the list, the limit, the block and what is waiting (Timed has the rules). */
+    public final Timed.Rules timed = new Timed.Rules();
+    /** The session of the timed apps that is running, or whose block is running. Null when they are free. */
+    public Timed.Session session;
 
     private final SharedPreferences prefs;
 
@@ -94,78 +91,140 @@ public final class Store {
         for (String id : Presets.ids()) {
             promised.put(id, OrdersLink.read(prefs.getString("promised." + id, "")));
         }
-        usage.clear();
-        usageDirty = false;
+        loadTimed();
+        moveAllowances();
+    }
+
+    private void loadTimed() {
+        Timed.Rules r = timed;
+        r.apps.clear();
         try {
-            JSONObject all = new JSONObject(prefs.getString("usage", "{}"));
-            Iterator<String> ids = all.keys();
-            while (ids.hasNext()) {
-                String id = ids.next();
-                JSONObject one = all.optJSONObject(id);
-                if (one == null) {
-                    continue;
-                }
-                Map<Long, Long> used = new HashMap<>();
-                Iterator<String> keys = one.keys();
+            JSONObject o = new JSONObject(prefs.getString("timed", "{}"));
+            r.on = o.optBoolean("on", false);
+            r.onSince = stamp(o.optJSONArray("onSince"));
+            r.offAsked = stamp(o.optJSONArray("offAsked"));
+            r.limit = Timed.clampLimit(o.optInt("limit", Timed.DEFAULT_LIMIT));
+            r.limitNext = Math.max(0, Math.min(Timed.MAX_LIMIT, o.optInt("limitNext", 0)));
+            r.limitAsked = stamp(o.optJSONArray("limitAsked"));
+            r.block = Timed.clampBlock(o.optInt("block", Timed.DEFAULT_BLOCK));
+            r.blockNext = Math.max(0, Math.min(Timed.MAX_BLOCK, o.optInt("blockNext", 0)));
+            r.blockAsked = stamp(o.optJSONArray("blockAsked"));
+            JSONObject apps = o.optJSONObject("apps");
+            if (apps != null) {
+                Iterator<String> keys = apps.keys();
                 while (keys.hasNext()) {
-                    String key = keys.next();
-                    try {
-                        used.put(Long.parseLong(key), Math.max(0, one.getLong(key)));
-                    } catch (Exception ignored) {
-                        // A damaged entry.
-                    }
+                    String pkg = keys.next();
+                    JSONObject a = apps.optJSONObject(pkg);
+                    Timed.App app = new Timed.App(a == null ? null : stamp(a.optJSONArray("added")));
+                    app.leaving = a == null ? null : stamp(a.optJSONArray("leaving"));
+                    r.apps.put(pkg, app);
                 }
-                usage.put(id, used);
             }
         } catch (Exception ignored) {
-            // Nothing used.
+            // A broken entry: the timed apps start switched off rather than crashing the blocker.
+            r.on = false;
         }
-    }
-
-    /** What was used in each time of this schedule: the map itself, to add to. */
-    public Map<Long, Long> usageOf(String id) {
-        Map<Long, Long> used = usage.get(id);
-        if (used == null) {
-            used = new HashMap<>();
-            usage.put(id, used);
+        session = null;
+        try {
+            String text = prefs.getString("session", "");
+            if (!text.isEmpty()) {
+                JSONObject o = new JSONObject(text);
+                Timed.Session s = new Timed.Session();
+                s.start = stamp(o.optJSONArray("start"));
+                s.minutes = o.optInt("minutes", 0);
+                s.block = o.optInt("block", 0);
+                session = s.start == null || s.minutes <= 0 ? null : s;
+            }
+        } catch (Exception ignored) {
+            // No session.
         }
-        return used;
-    }
-
-    public void touchUsage() {
-        usageDirty = true;
-    }
-
-    public boolean usageDirty() {
-        return usageDirty;
     }
 
     /**
-     * Writes what was used, without the times that are long over and the schedules that are gone.
-     *
-     * @param today days since 1970, in the phone's time zone
+     * Versions 1.6 to 1.9 let a schedule give its apps some minutes in each of its times. That allowance is gone:
+     * such a schedule is switched off and says so in its name, so it never starts to block for its whole time, and
+     * the apps it listed go on the timed list, which stays as it was: switched off until the user turns it on.
      */
-    public synchronized void saveUsage(long today) {
-        JSONObject all = new JSONObject();
-        for (Iterator<Map.Entry<String, Map<Long, Long>>> it = usage.entrySet().iterator(); it.hasNext(); ) {
-            Map.Entry<String, Map<Long, Long>> e = it.next();
-            Allowance.prune(e.getValue(), today);
-            if (e.getValue().isEmpty() || find(e.getKey()) == null) {
-                it.remove();
+    private void moveAllowances() {
+        boolean moved = false;
+        for (Schedule s : schedules) {
+            if (s.oldAllowance <= 0 || Presets.isPreset(s.id)) {
                 continue;
             }
-            try {
-                JSONObject one = new JSONObject();
-                for (Map.Entry<Long, Long> u : e.getValue().entrySet()) {
-                    one.put(String.valueOf(u.getKey()), u.getValue().longValue());
+            s.oldAllowance = 0;
+            s.enabled = false;
+            s.name = s.name + " (was an allowance)";
+            if (!s.allowMode && !timed.on) {
+                for (String pkg : s.apps) {
+                    if (!timed.apps.containsKey(pkg)) {
+                        timed.apps.put(pkg, new Timed.App(null));
+                    }
                 }
-                all.put(e.getKey(), one);
-            } catch (Exception ignored) {
-                // Skip.
             }
+            moved = true;
         }
-        prefs.edit().putString("usage", all.toString()).apply();
-        usageDirty = false;
+        if (moved) {
+            saveSchedules();
+            saveTimed();
+        }
+        if (prefs.contains("usage")) {
+            prefs.edit().remove("usage").apply();
+        }
+    }
+
+    private static Timed.Stamp stamp(JSONArray a) {
+        if (a == null || a.length() < 3) {
+            return null;
+        }
+        return new Timed.Stamp(a.optLong(0), a.optLong(1), a.optInt(2, -1));
+    }
+
+    private static JSONArray stamp(Timed.Stamp s) {
+        return s == null ? null : new JSONArray().put(s.wall).put(s.elapsed).put(s.boot);
+    }
+
+    public synchronized void saveTimed() {
+        Timed.Rules r = timed;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("on", r.on);
+            o.putOpt("onSince", stamp(r.onSince));
+            o.putOpt("offAsked", stamp(r.offAsked));
+            o.put("limit", r.limit);
+            o.put("limitNext", r.limitNext);
+            o.putOpt("limitAsked", stamp(r.limitAsked));
+            o.put("block", r.block);
+            o.put("blockNext", r.blockNext);
+            o.putOpt("blockAsked", stamp(r.blockAsked));
+            JSONObject apps = new JSONObject();
+            for (Map.Entry<String, Timed.App> e : r.apps.entrySet()) {
+                JSONObject a = new JSONObject();
+                a.putOpt("added", stamp(e.getValue().added));
+                a.putOpt("leaving", stamp(e.getValue().leaving));
+                apps.put(e.getKey(), a);
+            }
+            o.put("apps", apps);
+            prefs.edit().putString("timed", o.toString()).apply();
+        } catch (Exception ignored) {
+            // Kept in memory; written with the next change.
+        }
+    }
+
+    public synchronized void saveSession() {
+        Timed.Session s = session;
+        if (s == null) {
+            prefs.edit().remove("session").apply();
+            return;
+        }
+        try {
+            JSONObject o = new JSONObject();
+            o.put("start", stamp(s.start));
+            o.put("minutes", s.minutes);
+            o.put("block", s.block);
+            prefs.edit().putString("session", o.toString()).apply();
+        } catch (Exception ignored) {
+            // Kept in memory.
+        }
     }
 
     public synchronized void saveFollow() {

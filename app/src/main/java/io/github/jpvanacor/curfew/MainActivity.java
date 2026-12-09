@@ -21,7 +21,7 @@ import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 
-/** Status, strict mode, Follow Orders and the list of schedules. */
+/** Status, strict mode, Follow Orders, the timed apps and the list of schedules. */
 public class MainActivity extends Activity {
     private static final long REFRESH_MS = 20_000;
 
@@ -58,10 +58,11 @@ public class MainActivity extends Activity {
         Store st = Store.get(this);
         Engine.Look look = Engine.look(this);
         List<Engine.Active> active = look.active;
-        // Strict mode holds schedules and its own switch until lockEnd, and Settings until guardEnd.
+        // Strict mode holds its own switch until lockEnd, and Settings until guardEnd.
         long lockEnd = look.heldUntil();
-        long guardEnd = Engine.heldUntil(active);
+        long guardEnd = look.guardUntil();
         boolean locked = lockEnd > 0;
+        Engine.TimedNow timed = look.timed;
 
         scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
@@ -71,17 +72,20 @@ public class MainActivity extends Activity {
         root.addView(Ui.title(this, getString(R.string.app_name)));
         addStatus(root);
 
-        if (!active.isEmpty() || !look.metered.isEmpty()) {
+        if (!active.isEmpty() || timed.phase != Timed.FREE) {
             root.addView(Ui.section(this, "Running now"));
             for (Engine.Active a : active) {
-                TextView t = Ui.body(this, a.schedule.name + " until " + Ui.when(this, a.endsAt)
-                        + (a.schedule.limited() ? " (allowance used up)" : ""));
+                TextView t = Ui.body(this, a.schedule.name + " until " + Ui.when(this, a.endsAt));
                 t.setTextColor(Ui.GREEN);
                 root.addView(t);
             }
-            for (Engine.Metered m : look.metered) {
-                root.addView(Ui.body(this, m.schedule.name + ": " + ScheduleMath.left(m.leftMs) + " left until "
-                        + Ui.when(this, m.endsAt)));
+            if (timed.phase == Timed.BLOCKED) {
+                TextView t = Ui.body(this, "Timed apps blocked until " + Ui.when(this, timed.blockedUntil));
+                t.setTextColor(Ui.GREEN);
+                root.addView(t);
+            } else if (timed.phase == Timed.OPEN) {
+                root.addView(Ui.body(this, "Timed apps: " + ScheduleMath.left(timed.openUntil - Engine.wallNow())
+                        + " left, until " + Ui.when(this, timed.openUntil)));
             }
         }
 
@@ -101,14 +105,16 @@ public class MainActivity extends Activity {
         root.addView(follow, Ui.fullWidth(this, 0, 4));
         root.addView(Ui.small(this, followHelp(st)));
 
+        root.addView(Ui.section(this, "Timed apps"));
+        root.addView(timedCard(st, timed), Ui.fullWidth(this, 0, 10));
+
         root.addView(Ui.section(this, "Schedules"));
         if (st.schedules.isEmpty()) {
             root.addView(Ui.small(this, "No schedules yet. Add one below."));
         }
         for (Schedule s : st.schedules) {
             Engine.Active running = Engine.find(active, s.id);
-            root.addView(card(s, running, running != null && running.heldUntil > 0, look.metered(s.id)),
-                    Ui.fullWidth(this, 0, 10));
+            root.addView(card(s, running, running != null && running.heldUntil > 0), Ui.fullWidth(this, 0, 10));
         }
 
         Button add = new Button(this);
@@ -184,30 +190,70 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * @param lockEnd  until when strict mode holds a schedule and its own switch, or 0
-     * @param guardEnd until when it holds a running block, and with it Settings and the app installer, or 0
+     * @param lockEnd  until when strict mode holds its own switch, or 0
+     * @param guardEnd until when it keeps Settings and the app installer locked, or 0
      */
     private String strictHelp(boolean strict, long lockEnd, long guardEnd) {
         if (!strict) {
             return "Off: you can edit or turn off any schedule at any time.\n"
                     + "On: while a schedule runs, you can't edit, turn off or delete it, turn strict mode off, "
                     + "or open Settings and the app installer. Changing the phone's clock won't end a block early.\n"
-                    + "A schedule with an allowance can't be changed for the whole of its time; Settings and the app "
-                    + "installer lock only once its minutes are used up.";
+                    + "With timed apps: this switch locks from the moment a session starts, Settings and the app "
+                    + "installer lock while the block after it runs.";
         }
         if (lockEnd > 0 && guardEnd >= lockEnd) {
             return "Locked until " + Ui.when(this, lockEnd) + ". Running schedules, this switch, Settings and "
                     + "the app installer unlock when the block ends.";
         }
         if (lockEnd > 0) {
-            return "Locked until " + Ui.when(this, lockEnd) + ": a schedule with an allowance is in its time, so it and "
-                    + "this switch can't be changed. " + (guardEnd > 0
+            return "Locked until " + Ui.when(this, lockEnd) + ": a session of the timed apps is running, so this "
+                    + "switch can't be changed until the block after it ends. " + (guardEnd > 0
                     ? "Settings and the app installer are locked until " + Ui.when(this, guardEnd) + "."
-                    : "Settings and the app installer stay open while minutes are left.");
+                    : "Settings and the app installer stay open until the session is over.");
         }
-        return "On: each schedule locks while it runs, and so do Settings and the app installer. A schedule with an "
-                + "allowance locks for the whole of its time; Settings and the app installer only once its minutes are "
-                + "used up.";
+        return "On: each schedule locks while it runs, and so do Settings and the app installer. With timed apps, "
+                + "this switch locks from the moment a session starts, and Settings and the app installer while the "
+                + "block after it runs.";
+    }
+
+    /** The timed apps on the main screen: what is set, where the session stands, what is waiting. Opens their screen. */
+    private View timedCard(Store st, Engine.TimedNow now) {
+        Timed.Rules r = st.timed;
+        LinearLayout card = Ui.column(this, 14);
+        card.setBackground(Ui.rounded(this, now.phase == Timed.BLOCKED ? Ui.CARD_RUNNING : Ui.CARD));
+        card.setOnClickListener(v -> startActivity(new Intent(this, TimedActivity.class)));
+        TextView name = Ui.body(this, r.on ? "On" : "Off");
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(name);
+        if (!r.on) {
+            card.addView(Ui.small(this, r.apps.isEmpty()
+                    ? "For games and social media: each time you open one, it asks how long. When that time is "
+                    + "over, all of them are blocked for a while. Tap to set it up."
+                    : TimedActivity.count(r.apps.size()) + " on the list. Tap to check it and turn it on."));
+            card.setAlpha(0.6f);
+            return card;
+        }
+        Timed.Stamp stamp = Engine.stamp(this);
+        card.addView(Ui.small(this, TimedActivity.count(r.apps.size()) + ": up to "
+                + ScheduleMath.duration(r.limit) + " each time, then blocked for " + ScheduleMath.duration(r.block)));
+        if (now.phase == Timed.OPEN) {
+            card.addView(Ui.small(this, "In use until " + Ui.when(this, now.openUntil) + " ("
+                    + ScheduleMath.left(now.openUntil - stamp.wall) + " left), then blocked until "
+                    + Ui.when(this, now.blockedUntil)));
+        } else if (now.phase == Timed.BLOCKED) {
+            TextView t = Ui.small(this, "Blocked until " + Ui.when(this, now.blockedUntil)
+                    + (st.strict ? " (locked)" : ""));
+            t.setTextColor(Ui.GREEN);
+            card.addView(t);
+        } else if (r.apps.isEmpty()) {
+            card.addView(Ui.small(this, "No apps on the list: nothing asks."));
+        } else {
+            card.addView(Ui.small(this, "Free: the next one you open asks how long."));
+        }
+        for (String line : TimedActivity.waiting(this, r, stamp)) {
+            card.addView(Ui.small(this, line));
+        }
+        return card;
     }
 
     private String followHelp(Store st) {
@@ -272,7 +318,7 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
-    private View card(Schedule s, Engine.Active running, boolean strictLocked, Engine.Metered metered) {
+    private View card(Schedule s, Engine.Active running, boolean strictLocked) {
         LinearLayout card = Ui.column(this, 14);
         card.setBackground(Ui.rounded(this, running != null ? Ui.CARD_RUNNING : Ui.CARD));
 
@@ -315,17 +361,10 @@ public class MainActivity extends Activity {
         }
         card.addView(Ui.small(this, appsLabel(s)));
         if (running != null) {
-            TextView r = Ui.small(this, (s.limited() ? "Allowance used up: blocked until " : "Running until ")
-                    + Ui.when(this, running.endsAt)
+            TextView r = Ui.small(this, "Running until " + Ui.when(this, running.endsAt)
                     + (strictLocked ? " (locked)" : st.strict ? " (not held: your pick in Orders)" : ""));
             r.setTextColor(Ui.GREEN);
             card.addView(r);
-        } else if (metered != null) {
-            card.addView(Ui.small(this, ScheduleMath.left(metered.leftMs) + " left of "
-                    + ScheduleMath.duration(s.limitMinutes) + ", until " + Ui.when(this, metered.endsAt)
-                    + (metered.heldUntil <= 0 ? ""
-                    : metered.heldUntil == metered.endsAt ? " (locked)"
-                    : " (locked until " + Ui.when(this, metered.heldUntil) + ")")));
         }
         if (!s.enabled) {
             card.setAlpha(0.6f);
@@ -338,9 +377,6 @@ public class MainActivity extends Activity {
         int n = s.apps.size();
         String apps = n == 1 ? "1 app" : n + " apps";
         String what = s.allowMode ? (n == 0 ? "the whole phone" : "the whole phone except " + apps) : apps;
-        if (s.limited()) {
-            return "Allows " + ScheduleMath.duration(s.limitMinutes) + " of " + what + " in each time, then blocks";
-        }
         return "Blocks " + what;
     }
 

@@ -109,67 +109,70 @@ public final class Engine {
         }
     }
 
-    /**
-     * A schedule with an allowance in one of its times, with minutes left: nothing is blocked yet, and time on its
-     * apps is being counted.
-     */
-    public static final class Metered {
-        public final Schedule schedule;
-        /** What is left of the allowance, in milliseconds (of the running time that has the least left). */
-        public final long leftMs;
-        /** When that time ends (wall clock, epoch milliseconds). */
-        public final long endsAt;
-        /**
-         * Strict mode: until when the schedule can't be edited, turned off or deleted, and strict mode can't be
-         * turned off: the end of its running times. Settings stays open, since nothing is blocked. 0 without strict
-         * mode.
-         */
-        public final long heldUntil;
+    /** Where the timed apps stand now (Timed has the rules). The times are on the wall clock, epoch milliseconds. */
+    public static final class TimedNow {
+        /** True if timed apps are being watched: the list is on and has apps. */
+        public final boolean watching;
+        /** Timed.FREE, Timed.OPEN or Timed.BLOCKED. */
+        public final int phase;
+        /** OPEN: when the session ends. Otherwise 0. */
+        public final long openUntil;
+        /** OPEN or BLOCKED: when the block after the session ends and the apps are free again. FREE: 0. */
+        public final long blockedUntil;
+        /** OPEN or BLOCKED: the minutes that were chosen, and the minutes of the block that follows. */
+        public final int minutes;
+        public final int block;
+        /** The session these belong to, or null. A new session is a new object. */
+        public final Timed.Session session;
 
-        Metered(Schedule schedule, long leftMs, long endsAt, long heldUntil) {
-            this.schedule = schedule;
-            this.leftMs = leftMs;
-            this.endsAt = endsAt;
-            this.heldUntil = heldUntil;
+        TimedNow(boolean watching, int phase, long openUntil, long blockedUntil, Timed.Session session) {
+            this.watching = watching;
+            this.phase = phase;
+            this.openUntil = openUntil;
+            this.blockedUntil = blockedUntil;
+            this.session = session;
+            this.minutes = session != null ? session.minutes : 0;
+            this.block = session != null ? session.block : 0;
         }
     }
 
-    /** One look at the schedules: the ones blocking now, and the ones whose allowance is being counted. */
+    /** One look at the phone's rules: the schedules blocking now, and where the timed apps stand. */
     public static final class Look {
         public final List<Active> active;
-        public final List<Metered> metered;
+        public final TimedNow timed;
+        private final boolean strict;
 
-        Look(List<Active> active, List<Metered> metered) {
+        Look(List<Active> active, TimedNow timed, boolean strict) {
             this.active = active;
-            this.metered = metered;
+            this.timed = timed;
+            this.strict = strict;
         }
 
-        /** Until when strict mode holds anything: a running block, or a schedule in a time with an allowance. 0 if nothing. */
+        /**
+         * Until when strict mode holds its own switch: the end of a running block it holds, or, from the moment a
+         * session of the timed apps starts, the end of the block that follows it. 0 if nothing.
+         */
         public long heldUntil() {
-            long end = Engine.heldUntil(active);
-            for (Metered m : metered) {
-                end = Math.max(end, m.heldUntil);
-            }
-            return end;
+            return Math.max(Engine.heldUntil(active), strict && timed.phase != Timed.FREE ? timed.blockedUntil : 0);
+        }
+
+        /**
+         * Until when strict mode keeps Settings and the app installer locked: while a block it holds runs, the timed
+         * apps' block included. During a session nothing is blocked yet, so they stay open. 0 if they are open.
+         */
+        public long guardUntil() {
+            return Math.max(Engine.heldUntil(active), timedGuardUntil());
+        }
+
+        /** The part of guardUntil that comes from the timed apps' block. */
+        public long timedGuardUntil() {
+            return strict && timed.phase == Timed.BLOCKED ? timed.blockedUntil : 0;
         }
 
         /** Until when strict mode holds this schedule, or 0 if it can be changed. */
         public long heldUntil(String id) {
             Active a = find(active, id);
-            if (a != null && a.heldUntil > 0) {
-                return a.heldUntil;
-            }
-            Metered m = metered(id);
-            return m != null ? m.heldUntil : 0;
-        }
-
-        public Metered metered(String id) {
-            for (Metered m : metered) {
-                if (m.schedule.id.equals(id)) {
-                    return m;
-                }
-            }
-            return null;
+            return a != null ? a.heldUntil : 0;
         }
     }
 
@@ -189,7 +192,6 @@ public final class Engine {
         refreshLocks(context, st, now, minuteStart, wallNow, elapsed);
 
         List<Active> out = new ArrayList<>();
-        List<Metered> metered = new ArrayList<>();
         for (Schedule s : st.schedules) {
             long end = s.enabled ? endOf(st, s, now, minuteStart, wallNow) : -1;
             long held = 0;
@@ -203,50 +205,68 @@ public final class Engine {
             }
             if (end > wallNow) {
                 out.add(new Active(s, end, held > wallNow ? held : 0));
-            } else if (s.enabled && s.limited()) {
-                // Not blocking, so every running time has minutes left.
-                Allowance.State a = allowance(st, s, now);
-                if (a.open) {
-                    metered.add(new Metered(s, a.leftMs, a.leftUntil, st.strict ? a.openUntil : 0));
-                }
             }
         }
-        return new Look(out, metered);
+        return new Look(out, timedNow(st, new Timed.Stamp(wallNow, elapsed, bootCount(context))), st.strict);
     }
 
-    /** Where a schedule with an allowance stands now, by its own times. Ignores the enabled switch. */
-    static Allowance.State allowance(Store st, Schedule s, ZonedDateTime now) {
-        return Allowance.state(Allowance.running(s.windows, now), st.usage.get(s.id), s.limitMs());
+    /** Lets the timed apps' waiting rules count when their day has passed, and says where their session stands. */
+    private static TimedNow timedNow(Store st, Timed.Stamp stamp) {
+        if (Timed.settle(st.timed, stamp)) {
+            st.saveTimed();
+        }
+        boolean watching = st.timed.watching();
+        Timed.State state = Timed.state(watching ? st.session : null, stamp);
+        if (state.phase == Timed.FREE) {
+            if (st.session != null) {
+                // Over, or the list was switched off: forget it.
+                st.session = null;
+                st.saveSession();
+            }
+            return new TimedNow(watching, Timed.FREE, 0, 0, null);
+        }
+        return new TimedNow(true, state.phase, state.phase == Timed.OPEN ? stamp.wall + state.openLeft : 0,
+                stamp.wall + state.freeIn, st.session);
+    }
+
+    static Timed.Stamp stamp(Context context) {
+        return new Timed.Stamp(wallNow(), SystemClock.elapsedRealtime(), bootCount(context));
+    }
+
+    /** True if this app is on the timed list now. The apps that are never blocked are never timed either. */
+    public static boolean timedApp(Context context, String pkg) {
+        Store st = Store.get(context);
+        return pkg != null && st.timed.watching() && st.timed.apps.containsKey(pkg) && !isEssential(context, pkg);
+    }
+
+    /**
+     * The answer to "how long?": a session of that many minutes starts now, if none is running and the apps are not
+     * blocked. True if it started.
+     */
+    public static boolean startSession(Context context, int minutes) {
+        Store st = Store.get(context);
+        Timed.Stamp now = stamp(context);
+        Timed.settle(st.timed, now);
+        if (!st.timed.watching() || Timed.state(st.session, now).phase != Timed.FREE) {
+            return false;
+        }
+        st.session = Timed.start(st.timed, minutes, now);
+        st.saveSession();
+        return true;
     }
 
     /**
      * When this schedule's running block ends (wall clock, epoch milliseconds), or -1 if it is not blocking.
      * A ready-made schedule that follows Orders runs on the hours Orders sent (firm and soft), or on its fixed weekly
      * times while there are none; in strict mode also on what was promised for today (OrdersLink has the rules).
-     * A schedule with an allowance blocks only once a running time has nothing left, until that time ends.
      * Ignores the enabled switch.
      */
     static long endOf(Store st, Schedule s, ZonedDateTime now, ZonedDateTime minuteStart, long wallNow) {
         if (st.follow && Presets.isPreset(s.id)) {
             return OrdersLink.endOf(OrdersSync.source(st, s, now, wallNow), st.promised.get(s.id), wallNow, st.strict);
         }
-        if (s.limited()) {
-            return allowance(st, s, now).blockedUntil;
-        }
         int rem = s.remainingMinutes(now);
         return rem >= 0 ? minuteStart.plusMinutes(rem).toInstant().toEpochMilli() : -1;
-    }
-
-    /**
-     * Until when strict mode would hold this schedule if it were in the list and switched on now, or -1 if it would
-     * not: the end of its running block, or for a schedule with an allowance the end of its running times, whether
-     * minutes are left or not.
-     */
-    static long lockEndOf(Store st, Schedule s, ZonedDateTime now, ZonedDateTime minuteStart, long wallNow) {
-        if (s.limited()) {
-            return allowance(st, s, now).openUntil;
-        }
-        return firmEndOf(st, s, now, minuteStart, wallNow);
     }
 
     /**
@@ -368,40 +388,6 @@ public final class Engine {
     /** True if strict mode holds this schedule now, so it cannot be changed. */
     public static boolean isLocked(Context context, String id) {
         return look(context).heldUntil(id) > 0;
-    }
-
-    /** True if this app is one whose time is being counted against an allowance now. */
-    public static boolean timed(Context context, List<Metered> metered, String pkg) {
-        if (pkg == null || metered.isEmpty() || isEssential(context, pkg)) {
-            return false;
-        }
-        for (Metered m : metered) {
-            if (ScheduleMath.blocks(m.schedule.allowMode, m.schedule.apps.contains(pkg))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * This app was in front for this long: the time counts against every allowance that covers it.
-     * True when one of them ran out by it, so the app is to be blocked from now.
-     */
-    public static boolean count(Context context, List<Metered> metered, String pkg, long ms) {
-        if (ms <= 0 || !timed(context, metered, pkg)) {
-            return false;
-        }
-        Store st = Store.get(context);
-        ZonedDateTime now = now();
-        boolean ranOut = false;
-        for (Metered m : metered) {
-            Schedule s = m.schedule;
-            if (ScheduleMath.blocks(s.allowMode, s.apps.contains(pkg))) {
-                ranOut |= Allowance.add(Allowance.running(s.windows, now), st.usageOf(s.id), s.limitMs(), ms);
-                st.touchUsage();
-            }
-        }
-        return ranOut;
     }
 
     /** The running schedule that blocks this app and ends last, or null if the app is free. */
